@@ -1,6 +1,7 @@
 package com.alkeyboard.ui.keyboard
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -150,9 +152,19 @@ internal fun RowScope.ToolRow(
         }
         val (mode, scale) = attempts.firstOrNull { (m, sc) -> needed(m, sc) <= maxWidth } ?: (ToolLabels.Icons to 1f)
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
-            tools.forEach { ToolChip(it, mode, scale, style, haptic) }
+            tools.forEachIndexed { i, tool ->
+                // Icons are easy to tell apart. Words run together without a line between them.
+                if (i > 0 && mode != ToolLabels.Icons) Divider(style)
+                ToolChip(tool, mode, scale, style, haptic)
+            }
         }
     }
+}
+
+/** A thin vertical line between neighbors in a row of words. */
+@Composable
+private fun Divider(style: KeyboardStyle) {
+    Box(Modifier.width(1.dp).height(18.dp).background(style.action.copy(alpha = 0.3f)))
 }
 
 /** The small button at the left that swaps between suggestions and tools. */
@@ -172,16 +184,30 @@ internal fun StripToggle(label: String, style: KeyboardStyle, haptic: () -> Unit
 }
 
 @Composable
-private fun RowScope.BarKey(label: String, weight: Float, style: KeyboardStyle, haptic: () -> Unit, tag: String, onTap: () -> Unit) {
+private fun RowScope.BarKey(
+    label: String,
+    weight: Float,
+    style: KeyboardStyle,
+    haptic: () -> Unit,
+    tag: String,
+    enabled: Boolean = true,
+    onTap: () -> Unit,
+) {
     Box(
         Modifier
             .weight(weight)
             .fillMaxHeight()
             .padding(2.dp)
             .testTag(tag)
-            .keyGestures(onPress = haptic, onRelease = { inside -> if (inside) onTap() }),
+            .keyGestures(onPress = { if (enabled) haptic() }, onRelease = { inside -> if (inside && enabled) onTap() }),
         contentAlignment = Alignment.Center,
-    ) { KeyLabel(label, style.action, style.actionLabelSize, style, weight = FontWeight.Medium) }
+    ) { KeyLabel(label, style.action.copy(alpha = if (enabled) 1f else 0.35f), style.actionLabelSize, style, weight = FontWeight.Medium) }
+}
+
+/** A short vertical line between buttons in a bottom bar. */
+@Composable
+private fun RowScope.BarDivider(style: KeyboardStyle) {
+    Box(Modifier.align(Alignment.CenterVertically).width(1.dp).height(20.dp).background(style.action.copy(alpha = 0.3f)))
 }
 
 @Composable
@@ -249,7 +275,9 @@ fun ClipboardPanel(
         }
         Row(Modifier.fillMaxWidth().height(style.rowHeight)) {
             BarKey("ABC", 1.5f, style, haptic, "key-abc") { controller.showLayer(Layer.Letters) }
+            BarDivider(style)
             androidx.compose.foundation.layout.Spacer(Modifier.weight(5f))
+            BarDivider(style)
             BarKey("Clear", 1.5f, style, haptic, "clipboard-clear") { clipboard?.clear() }
         }
     }
@@ -279,6 +307,7 @@ fun TranslatePanel(
     var busy by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<Boolean?>(null) } // true = source, false = target
     var ready by remember { mutableStateOf(setOf("en")) }
+    var downloading by remember { mutableStateOf<String?>(null) }
     val langs = remember(engine) { engine?.languages().orEmpty() }
     LaunchedEffect(engine, picking) { if (engine != null) ready = engine.downloaded() }
 
@@ -288,12 +317,16 @@ fun TranslatePanel(
         output = null
         message = null
         busy = true
+        // A language that is not on the phone yet takes a while the first time, so say why.
+        downloading = listOf(settings.translateSource, settings.translateTarget).firstOrNull { it !in ready }
         scope.launch {
             when (val r = e.translate(source, settings.translateSource, settings.translateTarget, settings.translateWifiOnly)) {
                 is TranslateResult.Done -> output = r.text
                 is TranslateResult.Failed -> message = r.reason
             }
             busy = false
+            downloading = null
+            ready = e.downloaded()
         }
     }
     LaunchedEffect(settings.translateSource, settings.translateTarget) { run() }
@@ -301,19 +334,35 @@ fun TranslatePanel(
     fun nameOf(code: String) = langs.firstOrNull { it.code == code }?.name ?: code
 
     Column(modifier.testTag("translate-panel").background(Scrim)) {
-        Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-            LangChip(nameOf(settings.translateSource), style, haptic, "lang-from") { picking = if (picking == true) null else true }
-            LangChip("\u21C4", style, haptic, "lang-swap") {
+        Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            LangChip("${nameOf(settings.translateSource)} \u25BE", style, haptic, "lang-from", 1f, outlined = true) { picking = if (picking == true) null else true }
+            LangChip("\u21C4", style, haptic, "lang-swap", 0.45f) {
                 onUpdate { it.copy(translateSource = it.translateTarget, translateTarget = it.translateSource) }
             }
-            LangChip(nameOf(settings.translateTarget), style, haptic, "lang-to") { picking = if (picking == false) null else false }
+            LangChip("${nameOf(settings.translateTarget)} \u25BE", style, haptic, "lang-to", 1f, outlined = true) { picking = if (picking == false) null else false }
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
             val choosing = picking
             if (choosing != null) {
-                LanguageList(langs, ready, style, engine, haptic) { code ->
-                    onUpdate { if (choosing) it.copy(translateSource = code) else it.copy(translateTarget = code) }
-                    picking = null
+                Column(Modifier.fillMaxSize()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (choosing) "Translate from" else "Translate to",
+                            modifier = Modifier.weight(1f),
+                            color = style.action,
+                            fontFamily = style.fontFamily,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        RowLink("Cancel", style) { picking = null }
+                    }
+                    LanguageList(
+                        langs, ready, style, engine, haptic, Modifier.weight(1f),
+                        onRemoved = { scope.launch { engine?.let { ready = it.downloaded() } } },
+                    ) { code ->
+                        onUpdate { if (choosing) it.copy(translateSource = code) else it.copy(translateTarget = code) }
+                        picking = null
+                    }
                 }
             } else {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -321,10 +370,12 @@ fun TranslatePanel(
                         Text(source, color = style.action.copy(alpha = 0.6f), fontFamily = style.fontFamily, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     }
                     val shown = when {
+                        busy && downloading != null ->
+                            "Downloading the ${nameOf(downloading!!)} language pack (about 30 MB). This only happens once."
                         busy -> "Translating\u2026"
                         message != null -> message!!
                         output != null -> output!!
-                        else -> "Type or select text in the app, then press Translate."
+                        else -> "Type or select some text in the app, then tap Translate."
                     }
                     Text(
                         shown,
@@ -333,24 +384,47 @@ fun TranslatePanel(
                         fontFamily = style.fontFamily,
                         fontSize = 17.sp,
                     )
+                    if (output != null && !busy) {
+                        Text(
+                            "Insert adds it at the cursor. Replace swaps all the text.",
+                            modifier = Modifier.padding(top = 10.dp),
+                            color = style.action.copy(alpha = 0.55f),
+                            fontFamily = style.fontFamily,
+                            fontSize = 11.sp,
+                        )
+                    }
                 }
             }
         }
         Row(Modifier.fillMaxWidth().height(style.rowHeight)) {
-            BarKey("ABC", 1.2f, style, haptic, "key-abc") { controller.showLayer(Layer.Letters) }
-            BarKey("Translate", 2.4f, style, haptic, "translate-run") { run() }
-            BarKey("Insert", 1.8f, style, haptic, "translate-insert") { output?.let { controller.typeLiteral(it) } }
-            BarKey("Replace", 2.1f, style, haptic, "translate-replace") { output?.let { controller.replaceField(it) } }
+            val hasOutput = output != null && !busy
+            BarKey("ABC", 1.0f, style, haptic, "key-abc") { controller.showLayer(Layer.Letters) }
+            BarDivider(style)
+            BarKey("Translate", 2.7f, style, haptic, "translate-run") { run() }
+            BarDivider(style)
+            BarKey("Insert", 1.9f, style, haptic, "translate-insert", enabled = hasOutput) { output?.let { controller.typeLiteral(it) } }
+            BarDivider(style)
+            BarKey("Replace", 2.3f, style, haptic, "translate-replace", enabled = hasOutput) { output?.let { controller.replaceField(it) } }
         }
     }
 }
 
 @Composable
-private fun RowScope.LangChip(label: String, style: KeyboardStyle, haptic: () -> Unit, tag: String, onClick: () -> Unit) {
+private fun RowScope.LangChip(
+    label: String,
+    style: KeyboardStyle,
+    haptic: () -> Unit,
+    tag: String,
+    weight: Float,
+    outlined: Boolean = false,
+    onClick: () -> Unit,
+) {
     Box(
         Modifier
-            .weight(1f)
+            .weight(weight)
+            .padding(horizontal = 4.dp, vertical = 5.dp)
             .fillMaxHeight()
+            .then(if (outlined) Modifier.border(1.dp, style.input.copy(alpha = 0.55f), RoundedCornerShape(8.dp)) else Modifier)
             .testTag(tag)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { haptic(); onClick() },
         contentAlignment = Alignment.Center,
@@ -364,10 +438,12 @@ private fun LanguageList(
     style: KeyboardStyle,
     engine: TranslateEngine?,
     haptic: () -> Unit,
+    modifier: Modifier = Modifier,
+    onRemoved: () -> Unit = {},
     onPick: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    LazyColumn(Modifier.fillMaxSize().testTag("language-list")) {
+    LazyColumn(modifier.fillMaxSize().testTag("language-list")) {
         items(langs, key = { it.code }) { lang ->
             val here = lang.code in ready
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -379,13 +455,13 @@ private fun LanguageList(
                     fontSize = 16.sp,
                 )
                 Text(
-                    if (here) "On phone" else "About 30 MB",
+                    if (here) "On phone" else "30 MB download",
                     color = style.action.copy(alpha = 0.6f),
                     fontFamily = style.fontFamily,
                     fontSize = 12.sp,
                 )
                 if (here && lang.code != "en") {
-                    RowLink("Remove", style) { scope.launch { engine?.deletePack(lang.code) } }
+                    RowLink("Remove", style) { scope.launch { engine?.deletePack(lang.code); onRemoved() } }
                 }
             }
         }

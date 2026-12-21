@@ -70,6 +70,8 @@ class TranslateEngine {
 
     suspend fun deletePack(code: String) {
         if (code == TranslateLanguage.ENGLISH) return
+        // The open translator keeps its pack in use, so release it first or the delete does nothing.
+        if (pair?.first == code || pair?.second == code) close()
         RemoteModelManager.getInstance().deleteDownloadedModel(TranslateRemoteModel.Builder(code).build()).await()
     }
 
