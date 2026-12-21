@@ -40,12 +40,18 @@ Android shows two messages when you turn on any keyboard. The first says the key
 
 ## Install it on a phone (sideloading)
 
-Letterpress is not on the Play Store. To install a build:
+Letterpress is not on the Play Store, so Android treats it as an app from an unknown source. That brings up a few warnings. They are normal, and each one has a way past it. If you are sending the APK to a friend, send this section with it.
 
-1. Get the APK. Either download one from the Releases page of this repository, if a release has been published, or build it yourself (see below).
-2. Open the APK on your phone. Android asks you to allow installs from the app you opened it with (your browser or Files). Allow it for this install.
-3. Play Protect may warn that the app comes from an unknown developer. That is expected for any app that did not come from the Play Store. You can read the source here before you decide.
-4. Open Letterpress. A banner at the top of the settings walks you through two steps: turn Letterpress on in the keyboard list, then choose it as your keyboard.
+1. Get the APK. Download one from the Releases page of this repository, if a release has been published, or build it yourself (see below).
+2. Tap the file when the download finishes, or open it from the Files app under Downloads.
+3. Android says your phone is not allowed to install unknown apps from this source. Tap Settings, switch on "Allow from this source" for the app you opened the file with (your browser or Files), then press back and tap Install.
+4. If Play Protect says the app is blocked or that it has not seen it before, tap More details, then Install anyway. Play Protect only checks apps against Google's list. It has not looked at Letterpress at all, which is why it asks.
+5. On Samsung phones, Auto Blocker can stop the install before step 3. It lives under Settings, then Security and privacy. Turn it off, or turn off its option for apps from unauthorized sources, install the app, and switch it back on afterward.
+6. When the install finishes, tap Open. A banner at the top of the settings walks you through two steps: turn Letterpress on in the keyboard list, then choose it as your keyboard.
+
+Once the app is installed you can take the unknown-source permission back from your browser or Files app in the phone's app settings.
+
+To update, install the new APK over the old one. Your settings, background and fonts stay. Android only accepts the update when both APKs were signed with the same key. If it says the app was not installed, uninstall the old copy first. Uninstalling deletes your settings, background and fonts, so take a note of anything you want to set up again.
 
 You can also install over USB or Wi-Fi debugging:
 
