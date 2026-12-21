@@ -80,6 +80,16 @@ fun PrivacyScreen(onClose: () -> Unit) {
             LinkButton("github.com/Sinnisterly/letterpress", {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Sinnisterly/letterpress")))
             })
+            Text("Feedback", Modifier.padding(top = 24.dp), style = MaterialTheme.typography.titleMedium, color = Palette.Paper)
+            Text(
+                "Found a bug or have an idea? Open an issue on GitHub. Say which phone and Android version you use, and never paste anything private.",
+                Modifier.padding(top = 6.dp),
+                style = MaterialTheme.typography.bodyLarge,
+                color = Palette.Mist,
+            )
+            LinkButton("Report a problem", {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Sinnisterly/letterpress/issues")))
+            })
             Text("Support", Modifier.padding(top = 24.dp), style = MaterialTheme.typography.titleMedium, color = Palette.Paper)
             Text(
                 "Letterpress is free. If you want to donate, you can here. It is super appreciated but not required.",
