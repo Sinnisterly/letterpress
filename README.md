@@ -6,6 +6,18 @@ It is built with Kotlin and Jetpack Compose, runs on Android 10 and newer, and w
 
 If you want to donate, you can here (super appreciated but not required!): https://ko-fi.com/loathed
 
+## Showcase
+
+<table>
+  <tr>
+    <td align="center"><img src="screenshots/keyboard-preview.jpg" width="250" alt="The settings app with a live keyboard preview over a purple and teal background"><br>The settings app, with the keyboard shown live at the top</td>
+    <td align="center"><img src="screenshots/emoji.jpg" width="250" alt="The emoji panel drawn over the same background"><br>The emoji panel uses the same background</td>
+    <td align="center"><img src="screenshots/translate.jpg" width="250" alt="The Translate panel showing Hi translated to Hola"><br>Translate, which runs on the phone</td>
+  </tr>
+</table>
+
+The screenshots use a plain generated background and test text. Nothing in them comes from a real person's phone.
+
 ## What it does
 
 - Borderless keys over a custom background, with a crop tool, dimming, blur, and picture effects such as vignette, grain, tint and pixelate
@@ -18,6 +30,14 @@ If you want to donate, you can here (super appreciated but not required!): https
 - Text effects (shadow, outline, glow), key colors from a hex field, presets or a color wheel, and one-handed modes
 - A settings app with a live preview of the keyboard at the top
 
+## Setting it up
+
+Android does not let an app turn itself on as a keyboard, so there are two steps: switch Letterpress on in the keyboard list, then choose it as the keyboard you type with. A banner at the top of the settings app walks you through both.
+
+<p align="center"><img src="screenshots/setup.jpg" width="260" alt="The setup banner explaining the two Android messages shown when a keyboard is turned on"></p>
+
+Android shows two messages when you turn on any keyboard. The first says the keyboard may be able to collect what you type. The second says the app cannot start after a reboot until you unlock the phone. Both are standard, and the banner explains them before you see them.
+
 ## Install it on a phone (sideloading)
 
 Letterpress is not on the Play Store. To install a build:
@@ -27,15 +47,24 @@ Letterpress is not on the Play Store. To install a build:
 3. Play Protect may warn that the app comes from an unknown developer. That is expected for any app that did not come from the Play Store. You can read the source here before you decide.
 4. Open Letterpress. A banner at the top of the settings walks you through two steps: turn Letterpress on in the keyboard list, then choose it as your keyboard.
 
-Android shows a warning when you turn on any keyboard that says it may be able to collect everything you type. It appears for every keyboard, Samsung's included. The banner explains both messages before you see them.
-
 You can also install over USB or Wi-Fi debugging:
 
 ```
 adb install -r app-debug.apk
 ```
 
-Android does not let an app switch itself on as a keyboard, so the two steps cannot be skipped.
+## Make it yours
+
+Pick any picture from your phone, then drag and zoom it inside a frame the shape of the keyboard. Dimming, blur, vignette, grain, tint and pixelate all update the live preview as you move the sliders.
+
+<table>
+  <tr>
+    <td align="center"><img src="screenshots/background-crop.jpg" width="250" alt="The crop screen with a frame the shape of the keyboard"><br>Crop a background to the keyboard</td>
+    <td align="center"><img src="screenshots/extras.jpg" width="250" alt="The Extras tab with toggles for Translate, select all, copy, cut and paste"><br>Switch the toolbar buttons on or off</td>
+  </tr>
+</table>
+
+Letter and key colors take a hex value, a preset or the color wheel. Fonts come from a `.ttf` or `.otf` file, or from DaFont through the browser built into the app. The tool bar above the suggestions can show icons, words or both, and you can fold it into the suggestion row if you want the space back.
 
 ## Build it yourself
 
@@ -93,6 +122,36 @@ The source is public so you do not have to take the privacy claims on trust. Her
 
 If you find a claim here that the code does not support, please open an issue.
 
+The About screen in the app lists the same facts, with links to this repository and to the license texts.
+
+<p align="center"><img src="screenshots/about.jpg" width="260" alt="The About screen showing credits, the Transparency section and the Support section"></p>
+
+## Questions
+
+### Why does Android warn me when I turn the keyboard on?
+
+Android shows the same message for every keyboard you add, because any keyboard can see what you type. It is not a finding about Letterpress. The app asks only for internet access, which the DaFont browser and the Translate language packs need. The section above lists where in the code to check that.
+
+### What is the difference between a signed and an unsigned APK?
+
+Android will not install an APK that has no signature. A plain release build, which is what `./gradlew :app:assembleRelease` makes without a key, is named `app-release-unsigned.apk` and your phone will refuse it.
+
+A signature is also how Android decides whether an update comes from the same place as the app you already have. An update signed with a different key is rejected, so nobody else can push a replacement over your install. If you install a copy you signed yourself and later want the one from the Releases page, uninstall first, and note that doing so clears your settings.
+
+Debug builds are signed automatically with a throwaway debug key that the Android tools create on the machine that builds them. They install fine and are the easy choice if you build the app yourself, but the key is not kept secret, so they are not meant for handing out. A release APK that someone has signed with their own private key is the right file to hand to other people.
+
+### Does it work on phones that are not Samsung?
+
+It does not use any Samsung software, and it needs Android 10 or newer. I have only tested it on a Galaxy S22 Ultra, so treat other phones as untested.
+
+### How do I go back to my old keyboard?
+
+Tap the keyboard switch button on the toolbar, or the keyboard icon that Android shows in the navigation bar while you type. You can also choose a default again in the phone's settings. On Samsung phones that is under General management, then Keyboard list and default keyboard.
+
+### Which languages does it support?
+
+English only. Autocorrect, suggestions and swipe typing all use an English word list. Translate handles many other languages, and each language pack is a download of about 30 MB.
+
 ## Project layout
 
 ```
@@ -124,6 +183,12 @@ Some rules that protect the people who use the app:
 - Keep user-facing text in plain American English.
 
 Unit tests run under Robolectric on API 36. The Android Keystore does not exist there, so tests that touch encryption pass in their own key (see `testClipCipher()` in the test sources).
+
+## License
+
+Letterpress is free software under the GNU General Public License, version 3. The full text is in the `LICENSE` file. You can use, change and share it, as long as anything you distribute stays under the same license and comes with its source.
+
+Some parts keep their own licenses. The fonts and the word list are listed under Credits. Google's ML Kit, which Translate uses, is a separate library under Google's terms and is not covered by the GPL.
 
 ## Credits
 
