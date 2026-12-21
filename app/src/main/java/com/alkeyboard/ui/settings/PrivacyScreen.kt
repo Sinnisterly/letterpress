@@ -72,7 +72,7 @@ fun PrivacyScreen(onClose: () -> Unit) {
             })
             Text("Transparency", Modifier.padding(top = 24.dp), style = MaterialTheme.typography.titleMedium, color = Palette.Paper)
             Text(
-                "The full source code is public, so anyone can read what Letterpress does. The only permission it asks for is internet access, and there are no analytics, ads or accounts. The repository explains how to check each claim on this page and how to build the app yourself.",
+                "The full source code is public under the GNU General Public License v3, so anyone can read what Letterpress does. The only permission it asks for is internet access, and there are no analytics, ads or accounts. The repository explains how to check each claim on this page and how to build the app yourself.",
                 Modifier.padding(top = 6.dp),
                 style = MaterialTheme.typography.bodyLarge,
                 color = Palette.Mist,
