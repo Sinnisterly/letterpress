@@ -143,8 +143,13 @@ fun SetupBanner(onPrivacy: () -> Unit) {
 /** Android's warning when enabling a keyboard sounds alarming, so say what it means before anyone sees it. */
 @Composable
 private fun WarningPreview(onPrivacy: () -> Unit) {
-    Column(Modifier.padding(top = 14.dp, end = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Android will show two messages first. What they mean:", style = MaterialTheme.typography.titleSmall, color = Palette.Paper)
+    var open by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.padding(top = 6.dp, end = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Android will show two standard warnings first.", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = Palette.Paper)
+            LinkButton(if (open) "Hide" else "What they mean", { open = !open })
+        }
+        if (!open) return@Column
         Bullet("\u201CThis input method may be able to collect all the text you type.\u201D", 0)
         Bullet("Android shows this for every keyboard you add, including Samsung's, because any keyboard can see what you type.", 1)
         Bullet("It is a standard warning. It is not a finding about Letterpress.", 1)
