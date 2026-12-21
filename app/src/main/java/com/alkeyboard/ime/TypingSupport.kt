@@ -18,6 +18,10 @@ import kotlinx.coroutines.withContext
 object WordEngines {
     private var loading: Deferred<WordEngine>? = null
 
+    /** The user's own words. They reach the engine as soon as it has loaded. */
+    @Volatile
+    var myWords: List<String> = emptyList()
+
     @Synchronized
     fun start(context: Context) {
         if (loading != null) return
@@ -27,12 +31,15 @@ object WordEngines {
         }
     }
 
+    private var applied: List<String>? = null
+
     /** The engine, or null while the list is still loading (or if it failed to load). */
     @OptIn(ExperimentalCoroutinesApi::class)
     val ready: WordEngine?
         @Synchronized get() {
             val d = loading ?: return null
-            return if (d.isCompleted && d.getCompletionExceptionOrNull() == null) d.getCompleted() else null
+            if (!d.isCompleted || d.getCompletionExceptionOrNull() != null) return null
+            return d.getCompleted().also { if (applied !== myWords) { it.setMyWords(myWords); applied = myWords } }
         }
 }
 

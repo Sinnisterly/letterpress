@@ -61,6 +61,18 @@ class WordEngineTest {
     }
 
     @Test
+    fun myWordsAreNotCorrectedAndAreSuggested() {
+        assertEquals("the", engine.correct("teh"))
+        engine.setMyWords(listOf("teh", "Zorblax"))
+        assertNull(engine.correct("teh"))
+        assertNull(engine.correct("Teh"))
+        assertEquals("Zorblax", engine.suggest("zor").first { it.startsWith("Z") })
+        assertEquals("Zorblax", engine.suggest("zorblax").first())
+        engine.setMyWords(emptyList())
+        assertEquals("the", engine.correct("teh"))
+    }
+
+    @Test
     fun correctionIsFastEnoughToRunOnSpace() {
         val words = listOf("teh", "recieve", "somthing", "tommorow", "freind", "wierd", "keybord", "helo", "thnks", "pleae")
         val start = System.nanoTime()

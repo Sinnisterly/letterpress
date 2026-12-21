@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -74,6 +75,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import com.alkeyboard.data.EmojiTheme
 import com.alkeyboard.data.HapticLevel
 import com.alkeyboard.data.KeyboardSettings
+import com.alkeyboard.data.cleanWord
 import com.alkeyboard.data.OneHanded
 import com.alkeyboard.ime.KeyboardController
 import com.alkeyboard.ime.Layer
@@ -146,6 +148,13 @@ fun KeyboardView(
     }
 
     var toolsOpen by remember { mutableStateOf(false) }
+    // Holding a suggestion adds it to My words.
+    val addWord: (String) -> Unit = { word ->
+        if (cleanWord(word) != null && extras != null) {
+            env.haptic()
+            extras.onUpdate { it.withWord(word) }
+        }
+    }
     val panel = state.layer == Layer.Clipboard || state.layer == Layer.Translate
     // Panels take the room of the letter rows and the strip, so the keyboard does not jump when one opens.
     val panelHeight = style.rowHeight * (if (settings.numberRow) 5 else 4) + settings.stripRowsDp.dp
@@ -178,7 +187,7 @@ fun KeyboardView(
                         if (showTools) {
                             ToolRow(settings, style, controller, extras, env.haptic)
                         } else {
-                            SuggestionStrip(suggestions, style, onPick = controller::applySuggestion, modifier = Modifier.weight(1f))
+                            SuggestionStrip(suggestions, style, controller::applySuggestion, addWord, Modifier.weight(1f))
                         }
                     }
                 } else {
@@ -189,7 +198,7 @@ fun KeyboardView(
                     }
                     if (settings.suggestions) {
                         Row(Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.CenterVertically) {
-                            SuggestionStrip(suggestions, style, onPick = controller::applySuggestion, modifier = Modifier.weight(1f))
+                            SuggestionStrip(suggestions, style, controller::applySuggestion, addWord, Modifier.weight(1f))
                         }
                     }
                 }
@@ -632,7 +641,13 @@ private fun PreviewBubble(text: String, env: KeyEnv, keyWidthPx: Int, above: Boo
 }
 
 @Composable
-private fun SuggestionStrip(suggestions: List<String>, style: KeyboardStyle, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
+private fun SuggestionStrip(
+    suggestions: List<String>,
+    style: KeyboardStyle,
+    onPick: (String) -> Unit,
+    onHold: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Row(
         modifier.fillMaxHeight().testTag("suggestion-strip"),
         verticalAlignment = Alignment.CenterVertically,
@@ -646,10 +661,12 @@ private fun SuggestionStrip(suggestions: List<String>, style: KeyboardStyle, onP
                     .fillMaxHeight()
                     .then(
                         if (word != null) {
-                            Modifier.clickable(
+                            Modifier.combinedClickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                            ) { onPick(word) }
+                                onLongClick = { onHold(word) },
+                                onClick = { onPick(word) },
+                            )
                         } else {
                             Modifier
                         },

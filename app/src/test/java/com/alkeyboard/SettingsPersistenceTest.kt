@@ -120,6 +120,15 @@ class SettingsPersistenceTest {
     }
 
     @Test
+    fun myWordsAreCleanedDeduplicatedAndSaved() = runBlocking {
+        val s = KeyboardSettings().withWord(" Sinnisterly ").withWord("sinnisterly").withWord("y2k").withWord("a").withWord("rock'n'roll")
+        assertEquals(listOf("rock'n'roll", "sinnisterly"), s.myWords)
+        repo.update { s }
+        assertEquals(s.myWords, reopen().settings.first().myWords)
+        assertEquals(s.myWords, s.resetToDefaults().myWords)
+    }
+
+    @Test
     fun clearingOptionalFilesStoresNull() = runBlocking {
         repo.update { it.copy(backgroundFile = "bg.jpg", fontFile = "f.ttf") }
         repo.update { it.copy(backgroundFile = null, fontFile = null) }

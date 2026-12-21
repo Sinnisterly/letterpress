@@ -100,6 +100,7 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
         controller.onTextChanged = suggestionModel::refresh
         scope.launch {
             settings.collect {
+                WordEngines.myWords = it.myWords
                 updatePolicy()
                 suggestionModel.refresh()
             }

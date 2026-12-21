@@ -78,21 +78,32 @@ data class Candidate(val word: String, val cost: Double, val score: Double)
  */
 class WordEngine(val dictionary: WordDictionary) {
 
+    /** The user's own words by lowercase form. They are left alone by autocorrect and offered as suggestions. */
+    @Volatile
+    private var mine: Map<String, String> = emptyMap()
+
+    fun setMyWords(words: List<String>) {
+        mine = words.associateBy { it.lowercase(Locale.ROOT) }
+    }
+
     /** Words to show above the keys for the word being typed. Empty when nothing has been typed. */
     fun suggest(typed: String, limit: Int = 3): List<String> {
         if (typed.isEmpty()) return emptyList()
         val lower = typed.lowercase(Locale.ROOT)
         val out = LinkedHashSet<String>()
-        val known = dictionary.contains(lower)
+        val own = mine
+        val isMine = lower in own
+        val known = isMine || dictionary.contains(lower)
         if (!known && lower.length > 1) out.add(lower)
         if (known) out.add(lower)
-        val fix = correction(lower)
+        val fix = if (isMine) null else correction(lower)
         if (fix != null) out.add(fix)
+        own.keys.filter { it.startsWith(lower) && it != lower }.sortedBy { it.length }.take(2).forEach(out::add)
         for (w in completions(lower, limit + 2)) out.add(w)
         if (out.size < limit && lower.length > 2) {
             for (c in candidates(lower, SUGGEST_MAX_COST).take(limit + 2)) out.add(c.word)
         }
-        return out.take(limit).map { matchCase(it, typed) }
+        return out.take(limit).map { own[it] ?: matchCase(it, typed) }
     }
 
     /**
@@ -103,6 +114,7 @@ class WordEngine(val dictionary: WordDictionary) {
         if (typed == "i") return "I"
         if (typed.length < 2 || typed.any { !it.isLetter() && it != '\'' }) return null
         val lower = typed.lowercase(Locale.ROOT)
+        if (lower in mine) return null
         if (lower.startsWith("i'")) return if (typed[0] == 'i') "I" + typed.substring(1) else null
         CONTRACTIONS[lower]?.let { return matchCase(it, typed) }
         if (lower.contains('\'')) return null

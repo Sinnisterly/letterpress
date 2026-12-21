@@ -96,6 +96,7 @@ class SettingsRepository(
         val hapticLevel = stringPreferencesKey("haptic_level")
         val emojiTheme = stringPreferencesKey("emoji_theme")
         val pinned = stringPreferencesKey("pinned_clips")
+        val myWords = stringPreferencesKey("my_words")
     }
 
     private fun Preferences.toSettings(): KeyboardSettings {
@@ -170,6 +171,7 @@ class SettingsRepository(
             hapticLevel = this[K.hapticLevel]?.let { n -> HapticLevel.entries.firstOrNull { it.name == n } } ?: d.hapticLevel,
             emojiTheme = this[K.emojiTheme]?.let { n -> EmojiTheme.entries.firstOrNull { it.name == n } } ?: d.emojiTheme,
             pinnedClips = decodeClips(this[K.pinned], clipCipher),
+            myWords = this[K.myWords].orEmpty().lines().mapNotNull(::cleanWord).distinct().take(KeyboardSettings.MAX_MY_WORDS),
         )
     }
 
@@ -241,6 +243,7 @@ class SettingsRepository(
         this[K.emojiTheme] = s.emojiTheme.name
         // If sealing fails the pins are not saved. Writing them as plain text would defeat the point.
         this[K.pinned] = encodeClips(s.pinnedClips, clipCipher)
+        this[K.myWords] = s.myWords.joinToString("\n")
     }
 }
 

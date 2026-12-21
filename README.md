@@ -25,10 +25,11 @@ The screenshots use a plain generated background and test text. Nothing in them 
 - Hold a key to type the small character, with a hold time you can set from 200 to 600 ms
 - Shift with double tap for caps lock, backspace that speeds up from letters to words as you hold it, and a space bar you can drag to move the cursor
 - Autocorrect, word suggestions and swipe typing, all on the phone, English only
+- My words, a list of names and slang that autocorrect leaves alone and the suggestion bar offers. Add a word in the Typing tab, or press and hold it in the suggestion bar
 - A toolbar above the suggestions with clipboard history, translate, select all, copy, cut and paste
 - Custom fonts: import a `.ttf` or `.otf` file, or browse DaFont inside the app and install from there
 - Text effects (shadow, outline, glow), key colors from a hex field, presets or a color wheel, and one-handed modes
-- A settings app with a live preview of the keyboard at the top
+- A settings app with a live preview of the keyboard at the top, and a button at the bottom that puts every setting back to its default
 
 ## Setting it up
 
@@ -119,7 +120,7 @@ The source is public so you do not have to take the privacy claims on trust. Her
 
 - Permissions are in `app/src/main/AndroidManifest.xml`. The only one is `INTERNET`, used by the DaFont browser and by the download of Translate language packs.
 - Backups are off (`allowBackup="false"`) and the extraction rules exclude everything.
-- Nothing you type is logged, saved or sent. The only logging call in the app is in `TranslateEngine.kt`, and it records an error type, never text.
+- Nothing you type is logged, saved or sent. The one list of words on the phone is My words, and it holds only what you add yourself. The only logging call in the app is in `TranslateEngine.kt`, and it records an error type, never text.
 - The dependency list is in `gradle/libs.versions.toml`. Apart from ML Kit (next point), there is no analytics, advertising or crash reporting library.
 - Translate is optional and off by default. It uses Google's ML Kit, which runs the translation on the phone. As far as Google documents, ML Kit also reports performance and usage figures to Google. The About screen in the app says this in full.
 - The DaFont browser only opens dafont.com over HTTPS and only downloads from DaFont hosts.

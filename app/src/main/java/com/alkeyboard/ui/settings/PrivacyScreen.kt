@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.dp
 
 private val Points = listOf(
     "What you type" to "Letterpress does not record, store or send anything you type. There are no accounts, ads or analytics.",
-    "What is saved" to "Your colors, sizes, key changes, background image and installed fonts are saved on this phone only. Uninstalling the app removes them.",
+    "What is saved" to "Your colors, sizes, key changes, background image, installed fonts and the words you add to My words are saved on this phone only. Uninstalling the app removes them.",
     "Network use" to "The app asks for internet access for two reasons: the DaFont browser, which loads dafont.com when you open it, and the language packs for Translate. The keyboard itself never sends what you type anywhere.",
     "Writing help" to "Autocorrect, suggestions and swipe typing use a word list stored in the app. Everything runs on the phone, and no word you type is sent anywhere. These helpers are switched off in password, email and web address fields.",
     "Translate" to "Translate is optional and starts off. The text you translate is processed on the phone. The first time you pick a language, Letterpress downloads that language pack (about 30 MB) through Google's ML Kit library. As far as Google documents, ML Kit also sends Google performance and usage information, such as how long a translation took, plus basic device and app details. Google says this does not include the text you translate. We included it anyway because translating in place, without opening another app, saves a lot of steps, and ML Kit is the practical way to do that offline. Letterpress only calls ML Kit when you open the Translate panel. You can remove a language pack from the same panel.",

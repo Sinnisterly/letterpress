@@ -23,6 +23,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -35,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.alkeyboard.ime.WordEngines
 
 private enum class Tab(val label: String) { Look("Look"), Fonts("Fonts"), Typing("Typing"), Keys("Keys"), Extras("Extras") }
 
@@ -59,6 +61,7 @@ fun SettingsScreen(
         }
         if (s == null) return@Column
 
+        LaunchedEffect(s.myWords) { WordEngines.myWords = s.myWords }
         PreviewPane(s, vm.fonts, vm.backgrounds::load, onUpdate = vm::update)
         Spacer(Modifier.height(6.dp))
         TabBar(tab) { tab = it }
@@ -106,7 +109,7 @@ private fun ResetSection(onReset: () -> Unit) {
             title = { Text("Reset all settings?", style = MaterialTheme.typography.titleLarge, color = Palette.Paper) },
             text = {
                 Text(
-                    "Colors, background, effects, key changes and typing options go back to their defaults. Your installed fonts and pinned clips stay.",
+                    "Colors, background, effects, key changes and typing options go back to their defaults. Your installed fonts, pinned clips and saved words stay.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Palette.Mist,
                 )

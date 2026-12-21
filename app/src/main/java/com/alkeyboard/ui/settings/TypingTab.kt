@@ -1,9 +1,24 @@
 package com.alkeyboard.ui.settings
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import com.alkeyboard.data.HapticLevel
 import com.alkeyboard.data.KeyboardSettings
+import com.alkeyboard.data.cleanWord
 import kotlin.math.roundToInt
 
 @Composable
@@ -89,6 +104,8 @@ fun TypingTab(s: KeyboardSettings, vm: SettingsViewModel) {
             )
         }
 
+        MyWordsSection(s, vm)
+
         Section("Feedback", help = "How the keyboard feels and sounds when you tap.") {
             ToggleRow(
                 title = "Vibrate on key press",
@@ -115,6 +132,41 @@ fun TypingTab(s: KeyboardSettings, vm: SettingsViewModel) {
                     "Click volume", "${(s.soundVolume * 100).roundToInt()}%", s.soundVolume,
                     { v -> vm.update { it.copy(soundVolume = v) } }, 0f..1f,
                     help = "How loud the key click is.",
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MyWordsSection(s: KeyboardSettings, vm: SettingsViewModel) {
+    var draft by remember { mutableStateOf("") }
+    val clean = cleanWord(draft)
+    val full = s.myWords.size >= KeyboardSettings.MAX_MY_WORDS
+    Section(
+        "My words",
+        note = "Names, slang and anything else you do not want changed. These words are never autocorrected and show up as suggestions. You can also press and hold a word in the suggestion bar to add it.",
+        help = "The list stays on this phone. Nothing you type is added to it unless you add it yourself.",
+    ) {
+        UnderlineField(
+            label = "Add a word",
+            value = draft,
+            onValue = { draft = it },
+            error = if (draft.isNotBlank() && clean == null) "Use 2 to ${KeyboardSettings.MAX_WORD_LENGTH} letters or apostrophes." else null,
+        )
+        QuietButton(
+            "Add",
+            { val word = draft; draft = ""; vm.update { it.withWord(word) } },
+            Modifier.padding(top = 12.dp),
+            enabled = clean != null && !full,
+        )
+        s.myWords.forEach { word ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(word, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = Palette.Paper)
+                LinkButton(
+                    "Remove",
+                    { vm.update { it.copy(myWords = it.myWords - word) } },
+                    Modifier.semantics { contentDescription = "Remove $word" },
                 )
             }
         }

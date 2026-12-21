@@ -71,6 +71,8 @@ data class KeyboardSettings(
     val translateWifiOnly: Boolean = true,
     val clipboardHistory: Boolean = true,
     val pinnedClips: List<String> = emptyList(),
+    /** Words the user added. They are never autocorrected and are offered as suggestions. */
+    val myWords: List<String> = emptyList(),
     // Layout and feel.
     val numberRow: Boolean = false,
     val oneHanded: OneHanded = OneHanded.Off,
@@ -107,7 +109,14 @@ data class KeyboardSettings(
     )
 
     /** Every setting back at its default. Pinned clips stay, since they are saved text and not a setting. */
-    fun resetToDefaults() = KeyboardSettings(pinnedClips = pinnedClips)
+    fun resetToDefaults() = KeyboardSettings(pinnedClips = pinnedClips, myWords = myWords)
+
+    /** Adds [input] to My words, newest first. Text that is not a usable word, or a list that is full, changes nothing. */
+    fun withWord(input: String): KeyboardSettings {
+        val word = cleanWord(input) ?: return this
+        val rest = myWords.filterNot { it.equals(word, ignoreCase = true) }
+        return if (rest.size >= MAX_MY_WORDS) this else copy(myWords = listOf(word) + rest)
+    }
 
     /** True when the row above the keys is shown: suggestions, the toolbar, or both. */
     val hasStrip: Boolean get() = suggestions || toolbar
@@ -128,6 +137,9 @@ data class KeyboardSettings(
         const val DEFAULT_TINT_COLOR = 0xFF3B6FD4.toInt()
         const val DEFAULT_EFFECT_COLOR = 0xFF000000.toInt()
         const val MAX_PINNED = 20
+        const val MAX_MY_WORDS = 500
+        const val MIN_WORD_LENGTH = 2
+        const val MAX_WORD_LENGTH = 30
         const val TOOL_ROW_DP = 40f
         const val MIN_STRIP_DP = 28f
         const val MAX_STRIP_DP = 64f
@@ -144,6 +156,11 @@ data class KeyboardSettings(
         const val MAX_HEIGHT_SCALE = 1.4f
         const val MAX_BOTTOM_PADDING_DP = 48
     }
+}
+
+/** A word that can go in My words: letters and apostrophes, 2 to 30 characters. Returns null for anything else. */
+fun cleanWord(input: String): String? = input.trim().takeIf { w ->
+    w.length in KeyboardSettings.MIN_WORD_LENGTH..KeyboardSettings.MAX_WORD_LENGTH && w.all { it.isLetter() || it == '\'' }
 }
 
 /** Parses #RGB, #RRGGBB or #AARRGGBB (the # is optional). Returns null for anything else. */
