@@ -99,6 +99,16 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Puts every setting back to its default and removes the background picture. Installed fonts stay. */
+    fun resetAll() {
+        viewModelScope.launch {
+            val old = settings.value?.backgroundFile
+            update { it.resetToDefaults() }
+            backgrounds.delete(old)
+            _messages.tryEmit("Settings reset")
+        }
+    }
+
     fun importFont(name: String, open: () -> InputStream?) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {

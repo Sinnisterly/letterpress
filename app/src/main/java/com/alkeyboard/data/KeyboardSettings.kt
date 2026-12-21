@@ -106,6 +106,9 @@ data class KeyboardSettings(
         hue = 0f, sepia = 0f, tintAmount = 0f, invert = false, grain = 0f, pixelate = 0f,
     )
 
+    /** Every setting back at its default. Pinned clips stay, since they are saved text and not a setting. */
+    fun resetToDefaults() = KeyboardSettings(pinnedClips = pinnedClips)
+
     /** True when the row above the keys is shown: suggestions, the toolbar, or both. */
     val hasStrip: Boolean get() = suggestions || toolbar
 

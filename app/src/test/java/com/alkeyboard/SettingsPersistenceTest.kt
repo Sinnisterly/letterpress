@@ -108,6 +108,18 @@ class SettingsPersistenceTest {
     }
 
     @Test
+    fun resettingRestoresDefaultsAndKeepsPinnedClips() = runBlocking {
+        repo.update {
+            it.copy(
+                inputColor = 0xFF000000.toInt(), backgroundFile = "bg.jpg", fontFile = "f.ttf", holdDelayMs = 500,
+                keyMap = it.keyMap.with("q", KeyOverride(primary = "ß")), pinnedClips = listOf("keep me"),
+            )
+        }
+        repo.update { it.resetToDefaults() }
+        assertEquals(KeyboardSettings(pinnedClips = listOf("keep me")), reopen().settings.first())
+    }
+
+    @Test
     fun clearingOptionalFilesStoresNull() = runBlocking {
         repo.update { it.copy(backgroundFile = "bg.jpg", fontFile = "f.ttf") }
         repo.update { it.copy(backgroundFile = null, fontFile = null) }
