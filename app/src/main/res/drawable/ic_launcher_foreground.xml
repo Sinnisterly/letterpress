@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A piece of metal type: a brass block with a serif L cut out of its face and the nick groove near the foot. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.9"
+        android:scaleY="0.9">
+        <path
+            android:fillColor="#D3AE5A"
+            android:fillType="evenOdd"
+            android:pathData="M33,24H75V84H33Z
+                M40,36H58V38.5H53V66.5H64.5V58H67V69H40V66.5H45V38.5H40Z
+                M33,76H75V77.5H33Z" />
+    </group>
+</vector>

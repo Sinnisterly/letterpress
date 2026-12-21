@@ -1,0 +1,91 @@
+package com.alkeyboard.ime
+
+import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Loads the bundled word list once for the whole app and hands it out when it is ready. */
+object WordEngines {
+    private var loading: Deferred<WordEngine>? = null
+
+    @Synchronized
+    fun start(context: Context) {
+        if (loading != null) return
+        val app = context.applicationContext
+        loading = CoroutineScope(Dispatchers.Default).async {
+            WordEngine(app.assets.open("words_en.txt").use(WordDictionary::parse))
+        }
+    }
+
+    /** The engine, or null while the list is still loading (or if it failed to load). */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val ready: WordEngine?
+        @Synchronized get() {
+            val d = loading ?: return null
+            return if (d.isCompleted && d.getCompletionExceptionOrNull() == null) d.getCompleted() else null
+        }
+}
+
+/** Keeps the suggestion strip's words up to date without doing the lookup on the UI thread. */
+class SuggestionModel(
+    private val controller: KeyboardController,
+    private val scope: CoroutineScope,
+    private val enabled: () -> Boolean,
+) {
+    private val _items = MutableStateFlow<List<String>>(emptyList())
+    val items: StateFlow<List<String>> = _items.asStateFlow()
+    private var job: Job? = null
+
+    fun refresh() {
+        job?.cancel()
+        if (!enabled()) {
+            clear()
+            return
+        }
+        job = scope.launch {
+            delay(DEBOUNCE_MS)
+            _items.value = withContext(Dispatchers.Default) { controller.suggestions() }
+        }
+    }
+
+    fun clear() {
+        job?.cancel()
+        if (_items.value.isNotEmpty()) _items.value = emptyList()
+    }
+
+    private companion object {
+        const val DEBOUNCE_MS = 40L
+    }
+}
+
+/** Decodes a finished swipe off the UI thread and types the result. */
+class SwipeTyper(
+    private val controller: KeyboardController,
+    private val engine: () -> WordEngine?,
+) {
+    private var decoder: SwipeDecoder? = null
+    private var decoderFor: WordEngine? = null
+
+    fun finish(scope: CoroutineScope, path: List<Pt>, keys: Map<Char, Pt>, keyWidth: Float) {
+        val e = engine() ?: return
+        if (decoderFor !== e) {
+            decoder = SwipeDecoder(e.dictionary)
+            decoderFor = e
+        }
+        val d = decoder ?: return
+        scope.launch {
+            val words = withContext(Dispatchers.Default) { d.decode(path, keys, keyWidth, limit = 4) }
+            if (words.isNotEmpty()) controller.commitSwipe(words)
+        }
+    }
+}

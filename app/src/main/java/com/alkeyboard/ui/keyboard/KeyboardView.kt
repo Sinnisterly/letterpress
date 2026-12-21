@@ -1,0 +1,695 @@
+package com.alkeyboard.ui.keyboard
+
+import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import com.alkeyboard.data.DefaultLayout
+import com.alkeyboard.data.KeySpec
+import androidx.compose.ui.graphics.asAndroidBitmap
+import com.alkeyboard.data.EmojiTheme
+import com.alkeyboard.data.HapticLevel
+import com.alkeyboard.data.KeyboardSettings
+import com.alkeyboard.data.OneHanded
+import com.alkeyboard.ime.KeyboardController
+import com.alkeyboard.ime.Layer
+import com.alkeyboard.ime.Pt
+import com.alkeyboard.ime.ShiftState
+import com.alkeyboard.ime.SwipeTyper
+import java.util.Locale
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private val SymbolRows = mapOf(
+    Layer.Symbols1 to listOf("1234567890", "@#\$_&-+()/", "*\"':;!?"),
+    Layer.Symbols2 to listOf("~`|•√π÷×<>", "£¢€¥^°={}\\", "%©®™✓[]"),
+)
+
+/** Everything a key needs to draw itself and report touches. */
+private class KeyEnv(
+    val controller: KeyboardController,
+    val settings: KeyboardSettings,
+    val style: KeyboardStyle,
+    val haptic: () -> Unit,
+    val scope: kotlinx.coroutines.CoroutineScope,
+    val geometry: SwipeGeometry,
+    val swipe: SwipeTyper?,
+    /** Long press on the space bar, as on Gboard and Samsung Keyboard: switch keyboard or language. */
+    val onSwitch: (() -> Unit)?,
+)
+
+/** Where the letter keys are on screen, in window coordinates, so a swiped path can be matched to letters. */
+private class SwipeGeometry {
+    var origin = Offset.Zero
+    val keys = HashMap<Char, Rect>()
+
+    fun keyAt(p: Offset): Char? = keys.entries.firstOrNull { it.value.contains(p) }?.key
+}
+
+@Composable
+fun KeyboardView(
+    controller: KeyboardController,
+    settings: KeyboardSettings,
+    fontFamily: FontFamily,
+    background: ImageBitmap?,
+    modifier: Modifier = Modifier,
+    suggestions: List<String> = emptyList(),
+    applyNavigationInsets: Boolean = true,
+    swipe: SwipeTyper? = null,
+    extras: KeyboardExtras? = null,
+) {
+    val state by controller.state.collectAsState()
+    val style = remember(settings, fontFamily) { KeyboardStyle(settings, fontFamily) }
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val geometry = remember { SwipeGeometry() }
+    val env = remember(controller, settings, style, view, scope, swipe, extras) {
+        KeyEnv(
+            controller, settings, style,
+            haptic = {
+                if (settings.haptics) view.performHapticFeedback(hapticConstant(settings.hapticLevel))
+                if (settings.keySound) {
+                    (view.context.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager)
+                        ?.playSoundEffect(android.media.AudioManager.FX_KEYPRESS_STANDARD, settings.soundVolume)
+                }
+            },
+            scope = scope,
+            geometry = geometry,
+            swipe = swipe,
+            onSwitch = extras?.onSwitchKeyboard,
+        )
+    }
+
+    var toolsOpen by remember { mutableStateOf(false) }
+    val panel = state.layer == Layer.Clipboard || state.layer == Layer.Translate
+    // Panels take the room of the letter rows and the strip, so the keyboard does not jump when one opens.
+    val panelHeight = style.rowHeight * (if (settings.numberRow) 5 else 4) + settings.stripRowsDp.dp
+    val handed = when (settings.oneHanded) {
+        OneHanded.Off -> Alignment.TopStart
+        OneHanded.Left -> Alignment.TopStart
+        OneHanded.Right -> Alignment.TopEnd
+    }
+    val widthFraction = if (settings.oneHanded == OneHanded.Off) 1f else settings.oneHandWidth
+
+    Box(modifier.fillMaxWidth().testTag("keyboard")) {
+        KeyboardBackground(settings, background, Modifier.matchParentSize())
+        Column(
+            Modifier
+                .align(handed)
+                .fillMaxWidth(widthFraction)
+                .then(if (applyNavigationInsets) Modifier.windowInsetsPadding(WindowInsets.navigationBars) else Modifier)
+                .padding(bottom = settings.bottomPaddingDp.dp)
+                .padding(start = 3.dp, end = 3.dp, top = 6.dp, bottom = 4.dp),
+        ) {
+            if (settings.hasStrip && !panel) {
+                val tools = settings.toolbar
+                val height = settings.stripHeightDp.dp
+                if (settings.combineStrips) {
+                    val showTools = tools && (toolsOpen || !settings.suggestions)
+                    Row(Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.CenterVertically) {
+                        if (tools && settings.suggestions) {
+                            StripToggle(if (showTools) "Words" else "Tools", style, env.haptic) { toolsOpen = !showTools }
+                        }
+                        if (showTools) {
+                            ToolRow(settings, style, controller, extras, env.haptic)
+                        } else {
+                            SuggestionStrip(suggestions, style, onPick = controller::applySuggestion, modifier = Modifier.weight(1f))
+                        }
+                    }
+                } else {
+                    if (tools) {
+                        Row(Modifier.fillMaxWidth().height(KeyboardSettings.TOOL_ROW_DP.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ToolRow(settings, style, controller, extras, env.haptic)
+                        }
+                    }
+                    if (settings.suggestions) {
+                        Row(Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.CenterVertically) {
+                            SuggestionStrip(suggestions, style, onPick = controller::applySuggestion, modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+            when (state.layer) {
+                Layer.Letters -> LetterLayer(env, state.shift, state.preview?.keyId)
+                Layer.Symbols1, Layer.Symbols2 -> SymbolLayer(env, state.layer)
+                Layer.Emoji -> EmojiLayer(env, emojiDark(settings, background))
+                Layer.Clipboard -> ClipboardPanel(
+                    settings, style, controller, extras?.clipboard, extras?.onUpdate ?: {}, env.haptic,
+                    Modifier.fillMaxWidth().height(panelHeight),
+                )
+                Layer.Translate -> TranslatePanel(
+                    settings, style, controller, extras?.translate, extras?.onUpdate ?: {}, env.haptic,
+                    Modifier.fillMaxWidth().height(panelHeight),
+                )
+            }
+        }
+    }
+}
+
+private fun hapticConstant(level: HapticLevel): Int = when (level) {
+    HapticLevel.System -> HapticFeedbackConstants.KEYBOARD_TAP
+    HapticLevel.Light -> HapticFeedbackConstants.CLOCK_TICK
+    HapticLevel.Medium -> HapticFeedbackConstants.CONTEXT_CLICK
+    HapticLevel.Strong -> HapticFeedbackConstants.LONG_PRESS
+}
+
+/** Pale at the top for the dark blue letters, deep slate at the bottom for the white action row. */
+val DefaultBackdrop = Brush.verticalGradient(
+    0f to Color(0xFFD9E3F0),
+    0.55f to Color(0xFFA7B8CF),
+    0.8f to Color(0xFF3C4C66),
+    1f to Color(0xFF1F2A3D),
+)
+
+@Composable
+private fun KeyRow(env: KeyEnv, content: @Composable RowScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth().height(env.style.rowHeight), content = content)
+}
+
+@Composable
+private fun LetterLayer(env: KeyEnv, shift: ShiftState, previewKey: String?) {
+    SwipeLayer(env) { LetterRows(env, shift, previewKey) }
+}
+
+/**
+ * Holds the letter rows. When swipe typing is on, a finger that starts on a letter and slides to another key
+ * is taken over here: the keys under it are cancelled, a trail is drawn, and on release the path is decoded.
+ */
+@Composable
+private fun SwipeLayer(env: KeyEnv, content: @Composable ColumnScope.() -> Unit) {
+    var trail by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    val outer = env.style.action.copy(alpha = 0.65f)
+    val inner = env.style.input
+    Column(
+        Modifier
+            .onGloballyPositioned { env.geometry.origin = it.positionInRoot() }
+            .then(if (env.swipe != null) Modifier.swipeGestures(env) { trail = it } else Modifier)
+            .drawWithContent {
+                drawContent()
+                val pts = trail
+                if (pts.size > 1) {
+                    val path = Path().apply {
+                        moveTo(pts[0].x, pts[0].y)
+                        for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
+                    }
+                    drawPath(path, outer, style = Stroke(8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    drawPath(path, inner, style = Stroke(3.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                }
+            },
+        content = content,
+    )
+}
+
+private fun Modifier.swipeGestures(env: KeyEnv, onTrail: (List<Offset>) -> Unit): Modifier = pointerInput(env) {
+    val enter = 18.dp.toPx()
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        val origin = env.geometry.origin
+        val startKey = env.geometry.keyAt(down.position + origin) ?: return@awaitEachGesture
+        val path = ArrayList<Offset>()
+        path.add(down.position)
+        var swiping = false
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (!change.pressed) {
+                if (swiping) {
+                    change.consume()
+                    finishSwipe(env, path, origin)
+                }
+                break
+            }
+            path.add(change.position)
+            if (!swiping) {
+                val moved = (change.position - down.position).getDistance()
+                val left = env.geometry.keyAt(change.position + origin) != startKey
+                if (moved > enter && left) swiping = true
+            }
+            if (swiping) {
+                change.consume()
+                onTrail(path.toList())
+            }
+        }
+        onTrail(emptyList())
+    }
+}
+
+private fun finishSwipe(env: KeyEnv, path: List<Offset>, origin: Offset) {
+    val typer = env.swipe ?: return
+    val boxes = env.geometry.keys
+    if (boxes.isEmpty()) return
+    val centers = boxes.mapValues { Pt(it.value.center.x, it.value.center.y) }
+    val keyWidth = boxes.values.map { it.width }.sorted()[boxes.size / 2]
+    typer.finish(env.scope, path.map { Pt(it.x + origin.x, it.y + origin.y) }, centers, keyWidth)
+}
+
+@Composable
+private fun ColumnScope.LetterRows(env: KeyEnv, shift: ShiftState, previewKey: String?) {
+    val map = env.settings.keyMap
+    val rows = DefaultLayout.rows.map { row -> row.map(map::resolve) }
+    if (env.settings.numberRow) {
+        KeyRow(env) { "1234567890".forEach { SymbolKey(env, it.toString(), 1f) } }
+    }
+    KeyRow(env) { rows[0].forEach { LetterKey(env, it, 1f, shift, previewKey, bubbleAbove = false) } }
+    KeyRow(env) {
+        Spacer(Modifier.weight(0.5f))
+        rows[1].forEach { LetterKey(env, it, 1f, shift, previewKey) }
+        Spacer(Modifier.weight(0.5f))
+    }
+    KeyRow(env) {
+        ShiftKey(env, shift, 1.5f)
+        rows[2].forEach { LetterKey(env, it, 1f, shift, previewKey) }
+        BackspaceKey(env, 1.5f)
+    }
+    BottomRow(
+        env,
+        leftLabel = "?123",
+        onLeft = { env.controller.showLayer(Layer.Symbols1) },
+        comma = { LetterKey(env, map.resolve(DefaultLayout.comma), 1f, shift, previewKey, labelColor = env.style.action, reserveSecondary = false) },
+        period = { LetterKey(env, map.resolve(DefaultLayout.period), 1f, shift, previewKey, labelColor = env.style.action, reserveSecondary = false) },
+    )
+}
+
+@Composable
+private fun SymbolLayer(env: KeyEnv, layer: Layer) {
+    val rows = SymbolRows.getValue(layer)
+    KeyRow(env) { rows[0].forEach { SymbolKey(env, it.toString(), 1f) } }
+    KeyRow(env) { rows[1].forEach { SymbolKey(env, it.toString(), 1f) } }
+    KeyRow(env) {
+        TapKey(env, 1.5f, "key-page", onTap = env.controller::toggleSymbolPage) {
+            KeyLabel(if (layer == Layer.Symbols1) "=\\<" else "?123", env.style.action, env.style.actionLabelSize, env.style)
+        }
+        rows[2].forEach { SymbolKey(env, it.toString(), 1f) }
+        BackspaceKey(env, 1.5f)
+    }
+    BottomRow(
+        env,
+        leftLabel = "ABC",
+        onLeft = { env.controller.showLayer(Layer.Letters) },
+        comma = { SymbolKey(env, ",", 1f, env.style.action) },
+        period = { SymbolKey(env, ".", 1f, env.style.action) },
+    )
+}
+
+@Composable
+private fun EmojiLayer(env: KeyEnv, dark: Boolean) {
+    EmojiPanel(
+        style = env.style,
+        dark = dark,
+        onEmoji = env.controller::typeLiteral,
+        onBackToLetters = { env.controller.showLayer(Layer.Letters) },
+        backspace = { BackspaceKey(env, 1.5f) },
+        keyHaptic = env.haptic,
+        modifier = Modifier.fillMaxWidth().height(env.style.rowHeight * 6),
+        barHeight = env.style.rowHeight,
+    )
+}
+
+@Composable
+private fun BottomRow(
+    env: KeyEnv,
+    leftLabel: String,
+    onLeft: () -> Unit,
+    comma: @Composable RowScope.() -> Unit,
+    period: @Composable RowScope.() -> Unit,
+) {
+    KeyRow(env) {
+        TapKey(env, 1.5f, "key-layer", onTap = onLeft) {
+            KeyLabel(leftLabel, env.style.action, env.style.actionLabelSize, env.style, weight = FontWeight.Medium)
+        }
+        TapKey(env, 1f, "key-emoji", onTap = { env.controller.showLayer(Layer.Emoji) }) {
+            KeyIcon(KeyIcons.Emoji, env.style)
+        }
+        comma()
+        SpaceKey(env, 3.5f)
+        period()
+        TapKey(env, 2f, "key-enter", onTap = env.controller::enter) {
+            KeyIcon(KeyIcons.Enter, env.style, size = 28.dp)
+        }
+    }
+}
+
+private fun Modifier.keyChrome(env: KeyEnv): Modifier {
+    val base = padding(2.dp)
+    return if (env.settings.showKeyBackgrounds) {
+        val shape = RoundedCornerShape(env.settings.keyRadiusDp.dp)
+        base.background(Color.Black.copy(alpha = env.settings.keyFillAlpha), shape).border(1.dp, Color.White.copy(alpha = 0.28f), shape)
+    } else {
+        base
+    }
+}
+
+/** A key that acts once, when the finger lifts. */
+@Composable
+private fun RowScope.TapKey(
+    env: KeyEnv,
+    weight: Float,
+    tag: String,
+    onTap: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        Modifier
+            .weight(weight)
+            .fillMaxHeight()
+            .testTag(tag)
+            .keyGestures(onPress = env.haptic, onRelease = { inside -> if (inside) onTap() })
+            .then(Modifier.keyChrome(env)),
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+@Composable
+private fun RowScope.SymbolKey(env: KeyEnv, text: String, weight: Float, color: Color = env.style.input) {
+    TapKey(env, weight, "key-sym-$text", onTap = { env.controller.typeLiteral(text) }) {
+        KeyLabel(text, color, env.style.primarySize, env.style)
+    }
+}
+
+@Composable
+private fun RowScope.ShiftKey(env: KeyEnv, shift: ShiftState, weight: Float) {
+    TapKey(env, weight, "key-shift", onTap = env.controller::tapShift) {
+        val icon = when (shift) {
+            ShiftState.Off -> KeyIcons.ShiftOff
+            ShiftState.Once -> KeyIcons.ShiftOnce
+            ShiftState.Caps -> KeyIcons.ShiftCaps
+        }
+        KeyIcon(icon, env.style)
+    }
+}
+
+@Composable
+private fun RowScope.BackspaceKey(env: KeyEnv, weight: Float) {
+    val job = remember { arrayOfNulls<Job>(1) }
+    Box(
+        Modifier
+            .weight(weight)
+            .fillMaxHeight()
+            .testTag("key-backspace")
+            .keyGestures(
+                onPress = {
+                    env.haptic()
+                    env.controller.backspace()
+                    job[0] = env.scope.launch { env.controller.repeatBackspace() }
+                },
+                onRelease = { job[0]?.cancel() },
+                onCancel = { job[0]?.cancel() },
+            )
+            .then(Modifier.keyChrome(env)),
+        contentAlignment = Alignment.Center,
+    ) { KeyIcon(KeyIcons.Backspace, env.style) }
+}
+
+@Composable
+private fun RowScope.SpaceKey(env: KeyEnv, weight: Float) {
+    val stepPx = with(LocalDensity.current) { 24.dp.toPx() }
+    val travel = remember { FloatArray(1) }
+    val dragged = remember { BooleanArray(1) }
+    val held = remember { BooleanArray(1) }
+    val holdJob = remember { arrayOfNulls<Job>(1) }
+    Box(
+        Modifier
+            .weight(weight)
+            .fillMaxHeight()
+            .testTag("key-space")
+            .keyGestures(
+                onPress = {
+                    env.haptic()
+                    travel[0] = 0f
+                    dragged[0] = false
+                    held[0] = false
+                    holdJob[0] = env.scope.launch {
+                        delay(SPACE_HOLD_MS)
+                        if (!dragged[0] && env.onSwitch != null) {
+                            held[0] = true
+                            env.onSwitch.invoke()
+                        }
+                    }
+                },
+                onDragX = { dx ->
+                    travel[0] += dx
+                    val steps = (travel[0] / stepPx).toInt()
+                    if (steps != 0) {
+                        dragged[0] = true
+                        holdJob[0]?.cancel()
+                        travel[0] -= steps * stepPx
+                        env.controller.dragCursor(steps)
+                    }
+                },
+                onRelease = { inside ->
+                    holdJob[0]?.cancel()
+                    if (inside && !dragged[0] && !held[0]) env.controller.space()
+                },
+                onCancel = { holdJob[0]?.cancel() },
+            )
+            .then(Modifier.keyChrome(env)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            // The language sits above "Space" the way a hold character sits above a letter.
+            Box(Modifier.height(with(LocalDensity.current) { (env.style.spaceLabelSize.toPx() * 1.25f).toDp() })) {
+                if (env.settings.spaceLabel.isNotBlank()) {
+                    KeyLabel(env.settings.spaceLabel, env.style.action.copy(alpha = 0.75f), env.style.spaceLabelSize, env.style, weight = FontWeight.Light)
+                }
+            }
+            KeyLabel("Space", env.style.action, env.style.actionLabelSize, env.style, weight = FontWeight.Medium)
+        }
+    }
+}
+
+private const val SPACE_HOLD_MS = 500L
+
+@Composable
+private fun RowScope.LetterKey(
+    env: KeyEnv,
+    spec: KeySpec,
+    weight: Float,
+    shift: ShiftState,
+    previewKey: String?,
+    bubbleAbove: Boolean = true,
+    labelColor: Color = env.style.input,
+    reserveSecondary: Boolean = true,
+) {
+    val holdJob = remember { arrayOfNulls<Job>(1) }
+    var keyWidth by remember { mutableIntStateOf(0) }
+    val style = env.style
+    val label = if (shift != ShiftState.Off) spec.primary.uppercase(Locale.ROOT) else spec.primary
+    val showSecondary = env.settings.showSecondary && spec.secondary != null
+
+    Box(
+        Modifier
+            .weight(weight)
+            .fillMaxHeight()
+            .zIndex(if (previewKey == spec.id) 1f else 0f)
+            .testTag("key-${spec.id}")
+            .onSizeChanged { keyWidth = it.width }
+            .onGloballyPositioned { c ->
+                val letter = spec.primary.singleOrNull()?.lowercaseChar()
+                if (letter != null && letter in 'a'..'z') env.geometry.keys[letter] = c.boundsInRoot()
+            }
+            .keyGestures(
+                onPress = {
+                    env.haptic()
+                    holdJob[0] = env.scope.launch {
+                        env.controller.beginHold(spec.id, spec.secondary, env.settings.holdDelayMs.toLong())
+                    }
+                },
+                onRelease = { inside ->
+                    holdJob[0]?.cancel()
+                    if (inside) env.controller.endHold(spec.id, spec.primary) else env.controller.cancelHold()
+                },
+                onCancel = {
+                    holdJob[0]?.cancel()
+                    env.controller.cancelHold()
+                },
+            )
+            .then(Modifier.keyChrome(env)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            if (env.settings.showSecondary && reserveSecondary) {
+                // Thin, dimmer and shifted right of center, as on the reference keyboard.
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .wrapContentWidth(BiasAlignment.Horizontal(0.4f))
+                        .height(with(LocalDensity.current) { (style.secondarySize.toPx() * 1.25f).toDp() }),
+                ) {
+                    if (showSecondary) {
+                        KeyLabel(spec.secondary.orEmpty(), style.input.copy(alpha = 0.75f), style.secondarySize, style, weight = FontWeight.Light)
+                    }
+                }
+            }
+            KeyLabel(label, labelColor, style.primarySize, style, weight = FontWeight.Medium)
+        }
+        if (previewKey == spec.id) {
+            val secondary = spec.secondary
+            if (secondary != null) PreviewBubble(secondary, env, keyWidth, bubbleAbove)
+        }
+    }
+}
+
+/** The enlarged hold character, shown above the key (or over it on the top row, where there is no room). */
+@Composable
+private fun PreviewBubble(text: String, env: KeyEnv, keyWidthPx: Int, above: Boolean) {
+    val density = LocalDensity.current
+    val style = env.style
+    val bubbleWidth = with(density) { keyWidthPx.toDp() } + 10.dp
+    val fill = if (style.input.luminance() < 0.5f) Color(0xFFF4F7FB) else Color(0xFF111827)
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        Modifier
+            .layout { measurable, constraints ->
+                val p = measurable.measure(Constraints())
+                layout(constraints.maxWidth, 0) {
+                    val x = (constraints.maxWidth - p.width) / 2
+                    val y = if (above) -p.height - 2.dp.roundToPx() else -4.dp.roundToPx()
+                    p.place(x, y)
+                }
+            }
+            .width(bubbleWidth)
+            .height(style.rowHeight * 1.05f)
+            .shadow(6.dp, shape)
+            .background(fill, shape)
+            .testTag("preview-bubble"),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.material3.Text(
+            text,
+            style = androidx.compose.ui.text.TextStyle(
+                fontFamily = style.fontFamily,
+                fontSize = style.primarySize * 1.3f,
+                fontWeight = FontWeight.Medium,
+                color = style.input,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun SuggestionStrip(suggestions: List<String>, style: KeyboardStyle, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxHeight().testTag("suggestion-strip"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val slots = suggestions.take(3)
+        repeat(3) { i ->
+            val word = slots.getOrNull(i)
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .then(
+                        if (word != null) {
+                            Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { onPick(word) }
+                        } else {
+                            Modifier
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (word != null) KeyLabel(word, style.action, style.actionLabelSize, style, weight = FontWeight.Medium)
+            }
+            if (i < 2) {
+                Box(Modifier.width(1.dp).height(18.dp).background(style.action.copy(alpha = 0.3f)))
+            }
+        }
+    }
+}
+
+/** Emoji glyphs are colorful, but the picker's tabs and headings need a theme that reads on the picture behind them. */
+@Composable
+private fun emojiDark(settings: KeyboardSettings, image: ImageBitmap?): Boolean {
+    when (settings.emojiTheme) {
+        EmojiTheme.Dark -> return true
+        EmojiTheme.Light -> return false
+        EmojiTheme.Auto -> Unit
+    }
+    return remember(image, settings.dim, settings.brightness, settings.contrast, settings.invert) {
+        if (image == null) {
+            true
+        } else {
+            var lum = averageLuminance(image)
+            if (settings.invert) lum = 1f - lum
+            lum = ((lum - 0.5f) * settings.contrast + 0.5f + settings.brightness) * (1f - settings.dim)
+            lum < 0.5f
+        }
+    }
+}
+
+private fun averageLuminance(image: ImageBitmap): Float = try {
+    val small = android.graphics.Bitmap.createScaledBitmap(image.asAndroidBitmap(), 16, 16, true)
+    var sum = 0f
+    for (y in 0 until 16) for (x in 0 until 16) sum += Color(small.getPixel(x, y)).luminance()
+    sum / 256f
+} catch (_: Exception) {
+    0.2f
+}
