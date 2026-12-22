@@ -150,10 +150,10 @@ fun PreviewPane(
         clipboard.start()
         onDispose {
             clipboard.stop()
-            translate.close()
         }
     }
-    LaunchedEffect(settings.clipboardHistory) {
+    LaunchedEffect(settings.clipboardHistory, settings.clipboardExpiry) {
+        clipboard.setRetention(settings.clipboardExpiry.millis)
         if (settings.clipboardHistory) clipboard.capture() else clipboard.clear()
     }
     val extras = remember(onUpdate) { KeyboardExtras(clipboard, translate, onUpdate) }

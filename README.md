@@ -127,13 +127,13 @@ To install a release build next to a debug build for testing, add `-PidSuffix=.t
 
 The source is public so you do not have to take the privacy claims on trust. Here is where to look.
 
-- Permissions are in `app/src/main/AndroidManifest.xml`. The only one is `INTERNET`, used by the DaFont browser and by the download of Translate language packs.
+- Permissions are in `app/src/main/AndroidManifest.xml`. The app declares `INTERNET` for the DaFont browser and Translate language packs; ML Kit also uses network access for its documented diagnostics.
 - Backups are off (`allowBackup="false"`) and the extraction rules exclude everything.
-- Nothing you type is logged, saved or sent. The one list of words on the phone is My words, and it holds only what you add yourself. The only logging call in the app is in `TranslateEngine.kt`, and it records an error type, never text.
+- Raw typing history, translation text and search queries are not logged, stored or sent by Letterpress. My words and opt-in encrypted writing preferences remain on the phone.
 - The dependency list is in `gradle/libs.versions.toml`. Apart from ML Kit (next point), there is no analytics, advertising or crash reporting library.
-- Translate is optional and off by default. It uses Google's ML Kit, which runs the translation on the phone. As far as Google documents, ML Kit also reports performance and usage figures to Google. The About screen in the app says this in full.
+- Translate is optional and off by default. It uses Google's ML Kit, which runs the translation on the phone. Source language detection is bundled and runs on the phone. Uncertain detections require manual selection. Google documents diagnostic data, including device and app details, performance, and configured or detected languages, but not the input or translation output. See [ML Kit privacy](https://developers.google.com/ml-kit/terms) and [data disclosures](https://developers.google.com/ml-kit/android-data-disclosure).
 - The DaFont browser only opens dafont.com over HTTPS and only downloads from DaFont hosts.
-- Clipboard history is off by default for new installations. Turn it on in Extras to keep recent copies in memory, or turn it off to clear them. Pinned clips are encrypted with a key held in the Android Keystore before they are saved. Sensitive clips are skipped, and the clipboard list and Translate are hidden or disabled in password and other private fields.
+- Clipboard history is off by default for new installations. Turn it on in Extras to keep recent copies in memory for 15 minutes, one hour (default), or 24 hours. Search locally, clear recent copies, or confirm removal of saved pins. Turning history off clears recent copies. Pinned clips are encrypted with a key held in the Android Keystore before they are saved. Sensitive clips are skipped, and the clipboard list and Translate are hidden or disabled in password and other private fields.
 - Autocorrect, suggestions and swipe use bundled English and Spanish word and phrase data in `app/src/main/assets`. Optional personal learning is off by default, stores bounded encrypted word preferences separately per language (not raw text or swipe paths), excludes private fields, and is erased when reset or switched off. Nothing you type leaves the phone.
 
 If you find a claim here that the code does not support, please open an issue.
@@ -166,7 +166,7 @@ Tap the keyboard switch button on the toolbar, or the keyboard icon that Android
 
 ### Which languages does it support?
 
-English and Spanish typing packs are bundled and work without a network connection. Spanish has its own ñ key, punctuation, accents, vocabulary and a starter phrase model. Select the pack in Typing settings or hold the emoji key to switch. The regular spacebar hold still opens the system keyboard picker. Translate handles many other languages separately, and its translation packs are downloads of about 30 MB each. Spanish spelling and swipe behavior should be tested with native speakers before claiming the same accuracy as English.
+English and Spanish typing packs are bundled and work without a network connection. Spanish has its own ñ key, punctuation, accents, vocabulary and a starter phrase model. Select the pack in Typing settings or hold the emoji key to switch. The regular spacebar hold still opens the system keyboard picker. Translate handles many other languages separately, with searchable language lists, favorites, manual or automatic source selection, explicit downloads and preview before inserting or replacing. Language packs are about 30 MB each. Stopping a request stops waiting; ML Kit does not expose cancellation of a model download already handed to its downloader. See [ML Kit translation](https://developers.google.com/ml-kit/language/translation) for the model and quality limitations, and [translation validation](docs/translation-validation.md) for the engine comparison and device checklist. Spanish spelling and swipe behavior should be tested with native speakers before claiming the same accuracy as English.
 
 ## Project layout
 

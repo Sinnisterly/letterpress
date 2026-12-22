@@ -40,4 +40,17 @@ class M4ProfileTest {
         assertEquals(max.keyFillAlpha, restored.keyFillAlpha, 0f)
     }
 
+    @Test fun utilityPreferencesNeverTravelWithAppearanceProfiles() {
+        val theme = KeyboardSettings(translateFavorites = listOf("fr"), translateSource = "fr",
+            clipboardExpiry = com.alkeyboard.data.ClipboardExpiry.FifteenMinutes)
+        val serialized = ThemeProfileCodec.encode(ThemeProfile("Preview", theme))
+        assertFalse(serialized.contains("translateFavorites"))
+        assertFalse(serialized.contains("clipboardExpiry"))
+        val current = KeyboardSettings(translateFavorites = listOf("es"), translateSource = "auto",
+            clipboardExpiry = com.alkeyboard.data.ClipboardExpiry.OneDay)
+        val restored = ThemeProfileCodec.decode(serialized).applyTo(current)
+        assertEquals(listOf("es"), restored.translateFavorites)
+        assertEquals("auto", restored.translateSource)
+        assertEquals(com.alkeyboard.data.ClipboardExpiry.OneDay, restored.clipboardExpiry)
+    }
 }

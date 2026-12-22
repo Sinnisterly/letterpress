@@ -5,9 +5,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.alkeyboard.data.EmojiTheme
+import com.alkeyboard.data.ClipboardExpiry
 import com.alkeyboard.data.KeyboardSettings
 import com.alkeyboard.data.OneHanded
 import com.alkeyboard.data.ToolLabels
@@ -15,6 +21,15 @@ import kotlin.math.roundToInt
 
 @Composable
 fun ExtrasTab(s: KeyboardSettings, vm: SettingsViewModel) {
+    var confirmPins by remember { mutableStateOf(false) }
+    if (confirmPins) AlertDialog(
+        onDismissRequest = { confirmPins = false },
+        containerColor = Palette.Plate,
+        title = { Text("Remove all saved pins?", color = Palette.Paper) },
+        text = { Text("Recent copies are not affected. This cannot be undone.", color = Palette.Mist) },
+        confirmButton = { LinkButton("Remove pins", { vm.update { it.copy(pinnedClips = emptyList()) }; confirmPins = false }) },
+        dismissButton = { LinkButton("Cancel", { confirmPins = false }) },
+    )
     Column {
         Section(
             "Toolbar",
@@ -65,13 +80,19 @@ fun ExtrasTab(s: KeyboardSettings, vm: SettingsViewModel) {
         ) {
             ToggleRow(
                 title = "Remember what I copy",
-                help = "Keeps recent copies for the Clipboard tool. It starts off, and your recent copies disappear when you turn it off or the keyboard restarts. Sensitive clips and private fields are excluded.",
+                help = "Keeps recent copies for the Clipboard tool. It starts off, and your recent copies expire after the selected time, or disappear when you turn it off or the keyboard restarts. Sensitive clips and private fields are excluded.",
                 description = "Recent copies stay in memory only. Sensitive clips and password or other private fields are skipped.",
                 checked = s.clipboardHistory,
                 onCheckedChange = { v -> vm.update { it.copy(clipboardHistory = v) } },
             )
+            if (s.clipboardHistory) {
+                TitleLine("Recent copies expire after", "Pins do not expire.", MaterialTheme.typography.bodyLarge, Palette.Paper,
+                    Modifier.padding(top = 12.dp))
+                ChoiceRow(ClipboardExpiry.entries.map { it to it.label }, s.clipboardExpiry,
+                    { v -> vm.update { it.copy(clipboardExpiry = v) } })
+            }
             if (s.pinnedClips.isNotEmpty()) {
-                QuietButton("Unpin all", { vm.update { it.copy(pinnedClips = emptyList()) } }, Modifier.padding(top = 8.dp))
+                QuietButton("Remove all pins", { confirmPins = true }, Modifier.padding(top = 8.dp))
             }
         }
 
@@ -84,10 +105,12 @@ fun ExtrasTab(s: KeyboardSettings, vm: SettingsViewModel) {
             ToggleRow(
                 title = "Download language packs on Wi-Fi only",
                 help = "Translate needs a one-time download of about 30 MB per language. Keep this on to avoid using mobile data.",
-                description = "Each language is a one-time download of about 30 MB. Pick languages in the Translate panel on the keyboard.",
+                description = "Language packs are about 30 MB each. Search, favorite, download or remove them from the Translate panel.",
                 checked = s.translateWifiOnly,
                 onCheckedChange = { v -> vm.update { it.copy(translateWifiOnly = v) } },
             )
+            Text("Auto detects the source language on your phone. Choose a language manually if it is uncertain. Translation needs downloaded packs, but never a cloud translation service.", Modifier.padding(top = 8.dp),
+                style = MaterialTheme.typography.bodySmall, color = Palette.Mist)
         }
 
         Section("Emoji panel", note = "Auto picks light or dark tabs from your background picture.", help = "Chooses light or dark colors for the emoji panel. Auto picks whichever reads better on your picture.") {
