@@ -11,6 +11,7 @@ import com.google.mlkit.nl.translate.TranslatorOptions
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 sealed interface TranslateResult {
@@ -43,6 +44,8 @@ class TranslateEngine {
     suspend fun downloaded(): Set<String> = try {
         RemoteModelManager.getInstance().getDownloadedModels(TranslateRemoteModel::class.java).await()
             .map { it.language }.toSet() + TranslateLanguage.ENGLISH
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Exception) {
         setOf(TranslateLanguage.ENGLISH)
     }
@@ -55,6 +58,8 @@ class TranslateEngine {
             val conditions = DownloadConditions.Builder().apply { if (wifiOnly) requireWifi() }.build()
             t.downloadModelIfNeeded(conditions).await()
             TranslateResult.Done(t.translate(text).await())
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // Only the error is logged, never the text being translated.
             android.util.Log.w("Translate", "Translation failed: ${e.javaClass.simpleName}")

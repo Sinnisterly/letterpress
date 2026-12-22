@@ -37,29 +37,27 @@ fun Modifier.keyGestures(
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             down.consume()
-            press()
-            while (true) {
-                val event = awaitPointerEvent()
-                val change = event.changes.firstOrNull { it.id == down.id }
-                if (change == null) {
-                    cancel()
-                    return@awaitEachGesture
-                }
-                // A parent that took over the gesture (swipe typing) consumed the change before we saw it.
-                if (change.isConsumed) {
-                    cancel()
-                    return@awaitEachGesture
-                }
-                if (!change.pressed) {
+            var released = false
+            try {
+                press()
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                    if (change.isConsumed) return@awaitEachGesture
+                    if (!change.pressed) {
+                        change.consume()
+                        released = true
+                        release(isInside(change, size, slop))
+                        return@awaitEachGesture
+                    }
+                    drag?.let { d ->
+                        val dx = change.positionChange().x
+                        if (dx != 0f) d(dx)
+                    }
                     change.consume()
-                    release(isInside(change, size, slop))
-                    return@awaitEachGesture
                 }
-                drag?.let { d ->
-                    val dx = change.positionChange().x
-                    if (dx != 0f) d(dx)
-                }
-                change.consume()
+            } finally {
+                if (!released) cancel()
             }
         }
     }

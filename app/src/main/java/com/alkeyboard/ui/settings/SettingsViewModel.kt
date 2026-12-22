@@ -12,6 +12,7 @@ import com.alkeyboard.ui.fonts.FontStore
 import com.alkeyboard.ui.fonts.InstallResult
 import java.io.File
 import java.io.InputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,8 +25,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private val SaveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+private val SaveMutex = Mutex()
 
 class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = app.settingsRepository()
@@ -78,34 +82,47 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         val batch = pending.toList()
         pending.clear()
         // Not tied to this screen, so a change made just before closing still lands. One at a time, so an older batch cannot land after a newer one.
-        SaveScope.launch { repo.update { saved -> batch.fold(saved) { acc, f -> f(acc) } } }
-    }
-
-    fun setBackground(bitmap: Bitmap) {
-        viewModelScope.launch {
-            val old = settings.value?.backgroundFile
-            val name = backgrounds.save(bitmap)
-            update { it.copy(backgroundFile = name) }
-            backgrounds.delete(old)
-            _messages.tryEmit("Background saved")
+        SaveScope.launch {
+            SaveMutex.withLock {
+                try {
+                    repo.update { saved -> batch.fold(saved) { acc, f -> f(acc) } }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    _messages.tryEmit("Could not save settings. Please try again.")
+                }
+            }
         }
     }
 
-    fun clearBackground() {
-        viewModelScope.launch {
-            val old = settings.value?.backgroundFile
-            update { it.copy(backgroundFile = null) }
-            backgrounds.delete(old)
-        }
-    }
+    fun setBackground(bitmap: Bitmap) = queueBackgroundChange(bitmap, reset = false)
 
-    /** Puts every setting back to its default and removes the background picture. Installed fonts stay. */
-    fun resetAll() {
-        viewModelScope.launch {
-            val old = settings.value?.backgroundFile
-            update { it.resetToDefaults() }
-            backgrounds.delete(old)
-            _messages.tryEmit("Settings reset")
+    fun clearBackground() = queueBackgroundChange(null, reset = false)
+
+    /** Puts settings back to their defaults without removing installed fonts or saved words. */
+    fun resetAll() = queueBackgroundChange(null, reset = true)
+
+    private fun queueBackgroundChange(bitmap: Bitmap?, reset: Boolean) {
+        saveNow()
+        SaveScope.launch {
+            SaveMutex.withLock {
+                try {
+                    val name = bitmap?.let { backgrounds.save(it) }
+                    backgrounds.commitReplacement(name) { next ->
+                        var previous: String? = null
+                        repo.update { saved ->
+                            previous = saved.backgroundFile
+                            if (reset) saved.resetToDefaults() else saved.copy(backgroundFile = next)
+                        }
+                        previous
+                    }
+                    _messages.tryEmit(if (reset) "Settings reset" else if (name != null) "Background saved" else "Background removed")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    _messages.tryEmit("Could not save the change. Your previous background is unchanged.")
+                }
+            }
         }
     }
 

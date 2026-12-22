@@ -65,8 +65,8 @@ fun ExtrasTab(s: KeyboardSettings, vm: SettingsViewModel) {
         ) {
             ToggleRow(
                 title = "Remember what I copy",
-                help = "Keeps your recent copies for the Clipboard tool. They stay in memory only and disappear when the keyboard restarts. Passwords are never kept.",
-                description = "Kept only while the keyboard is running, never saved. Clips marked sensitive and anything copied in a password field are skipped.",
+                help = "Keeps recent copies for the Clipboard tool. It starts off, and your recent copies disappear when you turn it off or the keyboard restarts. Sensitive clips and private fields are excluded.",
+                description = "Recent copies stay in memory only. Sensitive clips and password or other private fields are skipped.",
                 checked = s.clipboardHistory,
                 onCheckedChange = { v -> vm.update { it.copy(clipboardHistory = v) } },
             )

@@ -32,19 +32,16 @@ import com.alkeyboard.ui.keyboard.KeyboardExtras
 import com.alkeyboard.ui.keyboard.KeyboardView
 import com.alkeyboard.ui.settings.MainActivity
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 
 /**
  * The keyboard. An InputMethodService is not an Activity, so it has to supply the lifecycle,
@@ -68,19 +65,22 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
     private lateinit var repo: com.alkeyboard.data.SettingsRepository
     private val clipboard by lazy { ClipboardHistory(this) }
     private val translate = TranslateEngine()
-    private var passwordField = false
+    private var privateField = false
+    private var inputViewActive = false
 
     /** True when the focused field is ordinary prose: not a password, email, address or number field. */
     private val proseField = MutableStateFlow(false)
 
     private val controller = KeyboardController(
         editor = InputConnectionEditor(
-            connection = { currentInputConnection },
+            connection = { currentInputConnection.takeIf { inputViewActive } },
             enterAction = { effectiveEnterAction(editorInfo) },
         ),
         engine = { WordEngines.ready },
     )
-    private val suggestionModel = SuggestionModel(controller, scope) { settings.value.suggestions && proseField.value }
+    private val suggestionModel = SuggestionModel(controller, scope) {
+        inputViewActive && settings.value.suggestions && proseField.value
+    }
     private val swipeTyper = SwipeTyper(controller) { WordEngines.ready }
 
     override fun onCreate() {
@@ -92,15 +92,16 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
         fonts = FontStore(File(filesDir, "fonts"))
         backgrounds = BackgroundStore(filesDir)
         repo = settingsRepository()
-        val initial = runBlocking { repo.settings.first() }
-        settings = repo.settings.stateIn(scope, SharingStarted.Eagerly, initial)
+        settings = repo.settings.stateIn(scope, SharingStarted.Eagerly, KeyboardSettings())
         WordEngines.start(this)
-        clipboard.recording = { settings.value.clipboardHistory && !passwordField }
+        clipboard.enabled = { settings.value.clipboardHistory }
+        clipboard.recording = { !privateField }
         clipboard.start()
         controller.onTextChanged = suggestionModel::refresh
         scope.launch {
             settings.collect {
                 WordEngines.myWords = it.myWords
+                if (!it.clipboardHistory) clipboard.clear()
                 updatePolicy()
                 suggestionModel.refresh()
             }
@@ -143,6 +144,7 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
             fontFamily = family,
             background = background,
             suggestions = words,
+            suggestionIsCurrent = suggestionModel::canSelect,
             swipe = if (current.swipe && prose) swipeTyper else null,
             extras = extras,
         )
@@ -152,7 +154,17 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
         KeyboardExtras(
             clipboard = clipboard,
             translate = translate,
-            onUpdate = { change -> scope.launch { repo.update(change) } },
+            onUpdate = { change ->
+                scope.launch {
+                    try {
+                        repo.update(change)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        android.widget.Toast.makeText(this@AlKeyboardService, "Could not save this change.", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
             onSwitchKeyboard = {
                 (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showInputMethodPicker()
             },
@@ -168,11 +180,21 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
     /** The keyboard is a full-width panel. Fullscreen "extract" mode would hide the app's own field. */
     override fun onEvaluateFullscreenMode(): Boolean = false
 
+    override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(info, restarting)
+        endEditorSession()
+        editorInfo = info
+        privateField = isPrivateField(info)
+        if (privateField) clipboard.capture()
+    }
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        inputViewActive = true
         editorInfo = info
-        proseField.value = isProseField(info)
-        passwordField = isPasswordField(info)
+        privateField = isPrivateField(info)
+        proseField.value = isProseField(info) && !privateField &&
+            ((info?.inputType ?: 0) and EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS == 0)
         clipboard.capture()
         updatePolicy()
         controller.reset(initialLayerFor(info))
@@ -183,10 +205,30 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
-        suggestionModel.clear()
+        endEditorSession()
         if (lifecycleRegistry.currentState != Lifecycle.State.DESTROYED) {
             lifecycleRegistry.currentState = Lifecycle.State.CREATED
         }
+    }
+
+    override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, candidatesStart: Int, candidatesEnd: Int) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        if (inputViewActive && (oldSelStart != newSelStart || oldSelEnd != newSelEnd)) {
+            controller.selectionChanged()
+        }
+    }
+
+    override fun onFinishInput() {
+        endEditorSession()
+        super.onFinishInput()
+    }
+
+    private fun endEditorSession() {
+        inputViewActive = false
+        proseField.value = false
+        swipeTyper.cancel()
+        suggestionModel.clear()
+        controller.reset()
     }
 
     override fun onDestroy() {
@@ -209,6 +251,9 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
             Layer.Letters
         }
     }
+
+    private fun isPrivateField(info: EditorInfo?): Boolean = isPasswordField(info) ||
+        ((info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
 
     private fun isPasswordField(info: EditorInfo?): Boolean {
         val type = info?.inputType ?: return false
@@ -248,7 +293,7 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
             autocorrect = s.autocorrect && prose && !noSuggestions,
             autoCapitalize = s.autoCapitalize && prose && type and EditorInfo.TYPE_TEXT_FLAG_CAP_SENTENCES != 0,
             doubleSpacePeriod = s.doubleSpacePeriod && prose,
-            sensitive = passwordField,
+            sensitive = privateField,
         )
         controller.refreshAutoShift()
     }

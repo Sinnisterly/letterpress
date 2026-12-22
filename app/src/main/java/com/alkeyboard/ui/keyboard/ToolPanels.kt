@@ -57,6 +57,7 @@ import com.alkeyboard.ime.Lang
 import com.alkeyboard.ime.Layer
 import com.alkeyboard.ime.TranslateEngine
 import com.alkeyboard.ime.TranslateResult
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** What the toolbar and its panels need from the host. A null piece hides the tool that depends on it. */
@@ -229,11 +230,11 @@ fun ClipboardPanel(
 ) {
     val recent by (clipboard?.items ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList<String>()) }).collectAsState()
     val pinned = settings.pinnedClips
-    val rows = pinned.map { it to true } + recent.filterNot { it in pinned }.map { it to false }
+    val rows = pinned.map { it to true } + (if (settings.clipboardHistory) recent else emptyList()).filterNot { it in pinned }.map { it to false }
     Column(modifier.testTag("clipboard-panel").background(Scrim)) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
-                controller.policy.sensitive -> Hint("The clipboard list is hidden in password fields.", style)
+                controller.policy.sensitive -> Hint("The clipboard list is hidden in private fields.", style)
                 !settings.clipboardHistory && pinned.isEmpty() ->
                     Hint("Clipboard history is off. Turn it on in the Extras tab of Letterpress.", style)
                 rows.isEmpty() -> Hint("Text you copy shows up here. Pin a clip to keep it.", style)
@@ -308,20 +309,32 @@ fun TranslatePanel(
     var picking by remember { mutableStateOf<Boolean?>(null) } // true = source, false = target
     var ready by remember { mutableStateOf(setOf("en")) }
     var downloading by remember { mutableStateOf<String?>(null) }
+    var translationJob by remember { mutableStateOf<Job?>(null) }
+    var replaceAllowed by remember { mutableStateOf(false) }
     val langs = remember(engine) { engine?.languages().orEmpty() }
     LaunchedEffect(engine, picking) { if (engine != null) ready = engine.downloaded() }
 
     fun run() {
         val e = engine ?: return
+        translationJob?.cancel()
         source = controller.textToTranslate()
+        replaceAllowed = false
         output = null
         message = null
         busy = true
         // A language that is not on the phone yet takes a while the first time, so say why.
         downloading = listOf(settings.translateSource, settings.translateTarget).firstOrNull { it !in ready }
-        scope.launch {
-            when (val r = e.translate(source, settings.translateSource, settings.translateTarget, settings.translateWifiOnly)) {
-                is TranslateResult.Done -> output = r.text
+        val requestText = source
+        translationJob = scope.launch {
+            when (val r = e.translate(requestText, settings.translateSource, settings.translateTarget, settings.translateWifiOnly)) {
+                is TranslateResult.Done -> {
+                    if (controller.canApplyTranslation()) {
+                        output = r.text
+                        replaceAllowed = controller.canApplyTranslation(replace = true)
+                    } else {
+                        message = "The text changed. Translate again to use the current text."
+                    }
+                }
                 is TranslateResult.Failed -> message = r.reason
             }
             busy = false
@@ -386,7 +399,8 @@ fun TranslatePanel(
                     )
                     if (output != null && !busy) {
                         Text(
-                            "Insert adds it at the cursor. Replace swaps all the text.",
+                            if (replaceAllowed) "Insert adds it at the cursor. Replace swaps the selected or complete text."
+                            else "Only Insert is available because the complete field could not be read.",
                             modifier = Modifier.padding(top = 10.dp),
                             color = style.action.copy(alpha = 0.55f),
                             fontFamily = style.fontFamily,
@@ -402,9 +416,13 @@ fun TranslatePanel(
             BarDivider(style)
             BarKey("Translate", 2.7f, style, haptic, "translate-run") { run() }
             BarDivider(style)
-            BarKey("Insert", 1.9f, style, haptic, "translate-insert", enabled = hasOutput) { output?.let { controller.typeLiteral(it) } }
+            BarKey("Insert", 1.9f, style, haptic, "translate-insert", enabled = hasOutput) {
+                output?.let { if (!controller.insertTranslation(it)) { output = null; message = "Could not insert the translation. Translate the current text again." } }
+            }
             BarDivider(style)
-            BarKey("Replace", 2.3f, style, haptic, "translate-replace", enabled = hasOutput) { output?.let { controller.replaceField(it) } }
+            BarKey("Replace", 2.3f, style, haptic, "translate-replace", enabled = hasOutput && replaceAllowed) {
+                output?.let { if (!controller.replaceField(it)) { output = null; message = "Could not replace the text. Try selecting it and translating again." } }
+            }
         }
     }
 }

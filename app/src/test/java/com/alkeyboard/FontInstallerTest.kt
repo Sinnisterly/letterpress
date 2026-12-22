@@ -32,9 +32,9 @@ class FontInstallerTest {
         store = FontStore(fontsDir)
     }
 
-    /** The first bytes of a TrueType file followed by filler. Enough to pass the header check. */
-    private fun dummyTtf(size: Int = 256): ByteArray =
-        ByteArray(size).also { it[1] = 1 } // 00 01 00 00
+    private fun fontBytes(name: String = "libre_franklin.ttf"): ByteArray = listOf(
+        File("src/main/res/font/$name"), File("app/src/main/res/font/$name"),
+    ).first { it.isFile }.readBytes()
 
     private fun zip(vararg entries: Pair<String, ByteArray>): ByteArray {
         val out = ByteArrayOutputStream()
@@ -51,8 +51,8 @@ class FontInstallerTest {
     @Test
     fun extractsFontsFromAZipIntoTheFontsFolder() {
         val archive = zip(
-            "Fancy/Fancy-Regular.ttf" to dummyTtf(),
-            "Fancy/Fancy-Bold.otf" to "OTTO".toByteArray() + ByteArray(64),
+            "Fancy/Fancy-Regular.ttf" to fontBytes(),
+            "Fancy/Fancy-Bold.otf" to fontBytes("bodoni_moda.ttf"),
             "Fancy/readme.txt" to "hello".toByteArray(),
         )
         val result = store.install("fancy.zip", ByteArrayInputStream(archive))
@@ -68,15 +68,15 @@ class FontInstallerTest {
 
     @Test
     fun savedFileIsAnExactCopy() {
-        val data = dummyTtf(1024).also { it[500] = 42 }
+        val data = fontBytes()
         store.install("Copy.ttf", ByteArrayInputStream(data))
         assertTrue(data.contentEquals(File(fontsDir, "Copy.ttf").readBytes()))
     }
 
     @Test
     fun installsASingleTtfAndOtfFile() {
-        assertTrue(store.install("One.ttf", ByteArrayInputStream(dummyTtf())).ok)
-        assertTrue(store.install("Two.otf", ByteArrayInputStream("OTTO".toByteArray() + ByteArray(32))).ok)
+        assertTrue(store.install("One.ttf", ByteArrayInputStream(fontBytes())).ok)
+        assertTrue(store.install("Two.otf", ByteArrayInputStream(fontBytes("bodoni_moda.ttf"))).ok)
         assertEquals(listOf("One.ttf", "Two.otf"), store.list())
     }
 
@@ -92,7 +92,7 @@ class FontInstallerTest {
 
     @Test
     fun zipKeepsGoodFontsAndCountsBadOnes() {
-        val archive = zip("Good.ttf" to dummyTtf(), "Bad.ttf" to "nope".toByteArray())
+        val archive = zip("Good.ttf" to fontBytes(), "Bad.ttf" to "nope".toByteArray())
         val result = store.install("mixed.zip", ByteArrayInputStream(archive))
         assertEquals(listOf("Good.ttf"), result.installed)
         assertEquals(1, result.rejected)
@@ -100,7 +100,7 @@ class FontInstallerTest {
 
     @Test
     fun zipEntriesCannotEscapeTheFontsFolder() {
-        val archive = zip("../../evil.ttf" to dummyTtf(), "..\\..\\evil2.ttf" to dummyTtf(), ".hidden.ttf" to dummyTtf())
+        val archive = zip("../../evil.ttf" to fontBytes(), "..\\..\\evil2.ttf" to fontBytes(), ".hidden.ttf" to fontBytes())
         val result = store.install("evil.zip", ByteArrayInputStream(archive))
         assertEquals(listOf("evil.ttf", "evil2.ttf"), result.installed.sorted())
         assertFalse(File(tmp.root, "evil.ttf").exists())
@@ -123,7 +123,7 @@ class FontInstallerTest {
 
     @Test
     fun unsupportedExtensionsAreRefused() {
-        val result = store.install("font.exe", ByteArrayInputStream(dummyTtf()))
+        val result = store.install("font.exe", ByteArrayInputStream(fontBytes()))
         assertFalse(result.ok)
         assertFalse(fontsDir.exists() && fontsDir.listFiles().orEmpty().isNotEmpty())
     }
@@ -164,14 +164,14 @@ class FontInstallerTest {
 
     @Test
     fun anInstalledFontLoadsWithoutThrowing() {
-        store.install("Ok.ttf", ByteArrayInputStream(dummyTtf()))
+        store.install("Ok.ttf", ByteArrayInputStream(fontBytes()))
         assertNotNull(store.family("Ok.ttf"))
     }
 
     @Test
     fun deleteRemovesTheFileAndRefusesOtherPaths() {
-        store.install("Gone.ttf", ByteArrayInputStream(dummyTtf()))
-        val outside = File(tmp.root, "files/outside.ttf").also { it.writeBytes(dummyTtf()) }
+        store.install("Gone.ttf", ByteArrayInputStream(fontBytes()))
+        val outside = File(tmp.root, "files/outside.ttf").also { it.writeBytes(fontBytes()) }
 
         assertTrue(store.delete("Gone.ttf"))
         assertEquals(emptyList<String>(), store.list())
@@ -181,9 +181,10 @@ class FontInstallerTest {
 
     @Test
     fun installingTheSameNameReplacesTheFont() {
-        store.install("Same.ttf", ByteArrayInputStream(dummyTtf(100)))
-        store.install("Same.ttf", ByteArrayInputStream(dummyTtf(300)))
-        assertEquals(300, File(fontsDir, "Same.ttf").length().toInt())
+        store.install("Same.ttf", ByteArrayInputStream(fontBytes()))
+        val replacement = fontBytes("bodoni_moda.ttf")
+        store.install("Same.ttf", ByteArrayInputStream(replacement))
+        assertTrue(replacement.contentEquals(File(fontsDir, "Same.ttf").readBytes()))
         assertEquals(listOf("Same.ttf"), store.list())
     }
 

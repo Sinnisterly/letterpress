@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +86,7 @@ class PreviewEditor : EditorBridge {
     override fun enter() = Unit
 
     override fun textBeforeCursor(max: Int): String = text.substring((cursor - max).coerceAtLeast(0), cursor)
+    override fun textAfterCursor(max: Int): String = text.substring(cursor, (cursor + max).coerceAtMost(text.length))
 
     override fun replaceBefore(count: Int, text: String) {
         val start = (cursor - count).coerceAtLeast(0)
@@ -120,17 +122,24 @@ fun PreviewPane(
     LaunchedEffect(Unit) { WordEngines.start(context) }
     val controller = remember { KeyboardController(editor, engine = { WordEngines.ready }) }
     val scope = rememberCoroutineScope()
-    val suggestionModel = remember { SuggestionModel(controller, scope) { true } }
+    val suggestionsEnabled by rememberUpdatedState(settings.suggestions)
+    val suggestionModel = remember { SuggestionModel(controller, scope) { suggestionsEnabled } }
+    LaunchedEffect(settings.suggestions) { suggestionModel.refresh() }
     val swipeTyper = remember { SwipeTyper(controller) { WordEngines.ready } }
     val clipboard = remember { ClipboardHistory(context) }
+    val historyEnabled by rememberUpdatedState(settings.clipboardHistory)
     val translate = remember { TranslateEngine() }
     DisposableEffect(Unit) {
+        clipboard.enabled = { historyEnabled }
         clipboard.recording = { true }
         clipboard.start()
         onDispose {
             clipboard.stop()
             translate.close()
         }
+    }
+    LaunchedEffect(settings.clipboardHistory) {
+        if (settings.clipboardHistory) clipboard.capture() else clipboard.clear()
     }
     val extras = remember(onUpdate) { KeyboardExtras(clipboard, translate, onUpdate) }
     SideEffect {
@@ -185,6 +194,7 @@ fun PreviewPane(
                     background = background,
                     applyNavigationInsets = false,
                     suggestions = words,
+                    suggestionIsCurrent = suggestionModel::canSelect,
                     swipe = if (settings.swipe) swipeTyper else null,
                     extras = extras,
                 )

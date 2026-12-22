@@ -5,11 +5,15 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import java.io.IOException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.map
 
 /** One instance per process. The keyboard service and the settings app share it, so edits show up live. */
@@ -22,10 +26,19 @@ class SettingsRepository(
     private val clipCipher: ClipCipher = ClipCipher.Keystore,
 ) {
 
-    val settings: Flow<KeyboardSettings> = store.data.map { it.toSettings() }
+    val settings: Flow<KeyboardSettings> = store.data.retryWhen { error, attempt ->
+        if (error !is IOException) false else {
+            emit(emptyPreferences())
+            delay((1000L shl attempt.coerceAtMost(5).toInt()).coerceAtMost(30_000))
+            true
+        }
+    }.map { it.toSettings() }
 
     suspend fun update(transform: (KeyboardSettings) -> KeyboardSettings) {
-        store.edit { prefs -> prefs.write(transform(prefs.toSettings())) }
+        store.edit { prefs ->
+            val previous = prefs.toSettings()
+            prefs.write(transform(previous), previous)
+        }
     }
 
     private object K {
@@ -175,7 +188,7 @@ class SettingsRepository(
         )
     }
 
-    private fun androidx.datastore.preferences.core.MutablePreferences.write(s: KeyboardSettings) {
+    private fun androidx.datastore.preferences.core.MutablePreferences.write(s: KeyboardSettings, previous: KeyboardSettings) {
         this[K.input] = s.inputColor
         this[K.action] = s.actionColor
         if (s.backgroundFile == null) remove(K.background) else this[K.background] = s.backgroundFile
@@ -241,8 +254,20 @@ class SettingsRepository(
         this[K.oneHanded] = s.oneHanded.name
         this[K.hapticLevel] = s.hapticLevel.name
         this[K.emojiTheme] = s.emojiTheme.name
-        // If sealing fails the pins are not saved. Writing them as plain text would defeat the point.
-        this[K.pinned] = encodeClips(s.pinnedClips, clipCipher)
+        // An unrelated setting must never erase pins if the Keystore is temporarily unavailable.
+        val stored = this[K.pinned]
+        if (s.pinnedClips != previous.pinnedClips) {
+            if (stored?.startsWith(ClipCipher.PREFIX) == true && previous.pinnedClips.isEmpty()) {
+                throw IOException("Saved clipboard pins are unavailable. Try again later.")
+            }
+            val sealed = encodeClips(s.pinnedClips, clipCipher)
+            if (s.pinnedClips.isNotEmpty() && sealed.isEmpty()) throw IOException("Could not encrypt clipboard pins.")
+            this[K.pinned] = sealed
+        } else if (stored != null && !stored.startsWith(ClipCipher.PREFIX) && s.pinnedClips.isNotEmpty()) {
+            // Migrate older plaintext pins only when encryption succeeds.
+            val sealed = encodeClips(s.pinnedClips, clipCipher)
+            if (sealed.isNotEmpty()) this[K.pinned] = sealed
+        }
         this[K.myWords] = s.myWords.joinToString("\n")
     }
 }

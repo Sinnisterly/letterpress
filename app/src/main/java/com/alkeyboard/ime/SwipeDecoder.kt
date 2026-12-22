@@ -2,7 +2,6 @@ package com.alkeyboard.ime
 
 import kotlin.math.hypot
 import kotlin.math.ln
-import kotlin.math.min
 
 class Pt(val x: Float, val y: Float)
 
@@ -26,6 +25,8 @@ class SwipeDecoder(private val dictionary: WordDictionary) {
         val ends = nearKeys(path.last(), keys, keyWidth)
         if (starts.isEmpty() || ends.isEmpty()) return emptyList()
 
+        // Every candidate uses the same finger path. Measure its distance to each key once.
+        val coverageByKey = keys.mapValues { (_, center) -> path.minOf { dist(center, it) } / keyWidth }
         val scored = ArrayList<Pair<String, Double>>()
         for (i in 0 until dictionary.size) {
             val w = dictionary.wordAt(i)
@@ -36,7 +37,7 @@ class SwipeDecoder(private val dictionary: WordDictionary) {
             val ratio = userLength / idealLength
             if (ratio < 0.55f || ratio > 1.8f) continue
 
-            val coverage = coverage(w, keys, path, keyWidth) ?: continue
+            val coverage = coverage(w, coverageByKey) ?: continue
             val idealSamples = resample(ideal, SAMPLES)
             var shape = 0.0
             for (k in 0 until SAMPLES) shape += dist(user[k], idealSamples[k]) / keyWidth
@@ -71,17 +72,14 @@ class SwipeDecoder(private val dictionary: WordDictionary) {
      * The average distance, in key widths, from each letter of the word to the nearest point of the finger path.
      * Null when some letter is too far from the path for the word to be plausible.
      */
-    private fun coverage(word: String, keys: Map<Char, Pt>, path: List<Pt>, keyWidth: Float): Double? {
+    private fun coverage(word: String, coverageByKey: Map<Char, Float>): Double? {
         var total = 0.0
         var count = 0
         var last = ' '
         for (c in word) {
             if (c == last) continue
             last = c
-            val k = keys[c] ?: return null
-            var best = Float.MAX_VALUE
-            for (p in path) best = min(best, dist(k, p))
-            val d = best / keyWidth
+            val d = coverageByKey[c] ?: return null
             if (d > MAX_LETTER_MISS) return null
             total += d
             count++

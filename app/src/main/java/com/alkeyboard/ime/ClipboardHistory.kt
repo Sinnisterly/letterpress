@@ -34,6 +34,18 @@ class ClipList(private val limit: Int = MAX_CLIPS) {
     }
 }
 
+/** Private fields suppress the current clipboard until a fresh ordinary copy arrives. */
+internal class ClipboardCaptureGate {
+    private var blockedUntilChange = false
+
+    fun accepts(enabled: Boolean, permitted: Boolean, changed: Boolean): Boolean {
+        if (!permitted) blockedUntilChange = true
+        if (!enabled || !permitted) return false
+        if (changed) blockedUntilChange = false
+        return !blockedUntilChange
+    }
+}
+
 /**
  * Remembers what was copied while the keyboard process is alive. Nothing is written to disk: only clips the user
  * pins are saved, through settings. Clips the source marks as sensitive (password managers do) are never kept.
@@ -43,10 +55,12 @@ class ClipboardHistory(context: Context) {
     private val list = ClipList()
     val items: StateFlow<List<String>> = list.items
 
-    /** Turned off in password fields and when the setting is off. */
-    var recording: () -> Boolean = { true }
+    var enabled: () -> Boolean = { false }
+    /** Temporary context restrictions are separate from the history preference. */
+    var recording: () -> Boolean = { false }
+    private val gate = ClipboardCaptureGate()
 
-    private val listener = ClipboardManager.OnPrimaryClipChangedListener { capture() }
+    private val listener = ClipboardManager.OnPrimaryClipChangedListener { capture(changed = true) }
 
     fun start() {
         manager.addPrimaryClipChangedListener(listener)
@@ -57,8 +71,10 @@ class ClipboardHistory(context: Context) {
         manager.removePrimaryClipChangedListener(listener)
     }
 
-    fun capture() {
-        if (!recording()) return
+    fun capture(changed: Boolean = false) {
+        val historyEnabled = enabled()
+        if (!historyEnabled) list.clear()
+        if (!gate.accepts(historyEnabled, recording(), changed)) return
         val clip = try {
             manager.primaryClip
         } catch (_: SecurityException) {
