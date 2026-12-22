@@ -125,7 +125,9 @@ class SettingsRepository(
         val translateTarget = stringPreferencesKey("translate_target")
         val numberRow = booleanPreferencesKey("number_row")
         val translateWifiOnly = booleanPreferencesKey("translate_wifi_only")
+        val translateFavorites = stringPreferencesKey("translate_favorites")
         val clipboardHistory = booleanPreferencesKey("clipboard_history")
+        val clipboardExpiry = stringPreferencesKey("clipboard_expiry")
         val oneHandWidth = floatPreferencesKey("one_hand_width")
         val keyRadiusDp = floatPreferencesKey("key_radius")
         val keyFillAlpha = floatPreferencesKey("key_fill_alpha")
@@ -211,7 +213,9 @@ class SettingsRepository(
             translateTarget = this[K.translateTarget] ?: d.translateTarget,
             numberRow = this[K.numberRow] ?: d.numberRow,
             translateWifiOnly = this[K.translateWifiOnly] ?: d.translateWifiOnly,
+            translateFavorites = this[K.translateFavorites].orEmpty().split(",").filter { it.matches(Regex("[a-z]{2,3}")) }.distinct().take(12),
             clipboardHistory = this[K.clipboardHistory] ?: d.clipboardHistory,
+            clipboardExpiry = ClipboardExpiry.entries.firstOrNull { it.name == this[K.clipboardExpiry] } ?: d.clipboardExpiry,
             oneHandWidth = (this[K.oneHandWidth] ?: d.oneHandWidth).coerceIn(0.6f, 0.95f),
             keyRadiusDp = (this[K.keyRadiusDp] ?: d.keyRadiusDp).coerceIn(0f, 20f),
             keyFillAlpha = (this[K.keyFillAlpha] ?: d.keyFillAlpha).coerceIn(0f, 0.6f),
@@ -305,7 +309,9 @@ class SettingsRepository(
         this[K.translateTarget] = s.translateTarget
         this[K.numberRow] = s.numberRow
         this[K.translateWifiOnly] = s.translateWifiOnly
+        this[K.translateFavorites] = s.translateFavorites.filter { it.matches(Regex("[a-z]{2,3}")) }.distinct().take(12).joinToString(",")
         this[K.clipboardHistory] = s.clipboardHistory
+        this[K.clipboardExpiry] = s.clipboardExpiry.name
         this[K.oneHandWidth] = s.oneHandWidth
         this[K.keyRadiusDp] = s.keyRadiusDp
         this[K.keyFillAlpha] = s.keyFillAlpha

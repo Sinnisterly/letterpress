@@ -165,8 +165,26 @@ class InputConnectionEditor(
 
     override fun insertTranslation(text: String, expected: TranslationInput?): Boolean {
         val ic = connection() ?: return false
-        if (expected != null && translationInput() != expected) return false
-        return ic.commitText(text, 1)
+        val input = translationInput()
+        if (expected != null && input != expected) return false
+        if (!input.selection) return ic.commitText(text, 1)
+        // commitText replaces a selection. To insert instead, locate and collapse the verified selection.
+        val extracted = ic.getExtractedText(ExtractedTextRequest(), 0) ?: return false
+        val field = extracted.text?.toString() ?: return false
+        val start = minOf(extracted.selectionStart, extracted.selectionEnd)
+        val end = maxOf(extracted.selectionStart, extracted.selectionEnd)
+        if (extracted.startOffset < 0 || start < 0 || end > field.length || start == end ||
+            field.substring(start, end) != input.text || extracted.startOffset > Int.MAX_VALUE - end) return false
+        val from = extracted.startOffset + start
+        val to = extracted.startOffset + end
+        ic.beginBatchEdit()
+        return try {
+            if (!ic.setSelection(to, to)) return false
+            if (ic.getSelectedText(0).isNullOrEmpty() &&
+                ic.getTextBeforeCursor(minOf(input.text.length, FIELD_LIMIT), 0)?.toString() == input.text.takeLast(FIELD_LIMIT) &&
+                ic.commitText(text, 1)) true
+            else { ic.setSelection(from, to); false }
+        } finally { ic.endBatchEdit() }
     }
 
     override fun replaceTranslation(text: String, expected: TranslationInput?): Boolean {

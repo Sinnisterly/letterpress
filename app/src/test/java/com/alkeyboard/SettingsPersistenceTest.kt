@@ -199,4 +199,15 @@ class SettingsPersistenceTest {
         assertEquals(42L, reloaded.fontRevision)
     }
 
+    @Test
+    fun offlineUtilityPreferencesPersist() = runBlocking {
+        repo.update { it.copy(translateSource = "auto", translateTarget = "fr", translateFavorites = listOf("es", "fr"),
+            clipboardHistory = true, clipboardExpiry = com.alkeyboard.data.ClipboardExpiry.FifteenMinutes) }
+        val restored = reopen().settings.first()
+        assertEquals("auto", restored.translateSource)
+        assertEquals("fr", restored.translateTarget)
+        assertEquals(listOf("es", "fr"), restored.translateFavorites)
+        assertTrue(restored.clipboardHistory)
+        assertEquals(com.alkeyboard.data.ClipboardExpiry.FifteenMinutes, restored.clipboardExpiry)
+    }
 }

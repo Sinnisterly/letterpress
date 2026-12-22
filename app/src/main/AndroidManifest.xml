@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Used only by the in-app font browser. Typed text never touches the network. -->
+    <!-- Used by the font browser, translation model downloads and ML Kit diagnostics. Text is processed locally. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application

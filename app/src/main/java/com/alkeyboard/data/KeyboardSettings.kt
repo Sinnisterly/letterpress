@@ -13,6 +13,10 @@ enum class HapticLevel(val label: String) { System("System"), Light("Light"), Me
 
 enum class OneHanded(val label: String) { Off("Off"), Left("Left"), Right("Right") }
 
+enum class ClipboardExpiry(val label: String, val millis: Long) {
+    FifteenMinutes("15 min", 15 * 60 * 1000L), OneHour("1 hour", 60 * 60 * 1000L), OneDay("24 hours", 24 * 60 * 60 * 1000L),
+}
+
 enum class EmojiTheme(val label: String) { Auto("Auto"), Light("Light"), Dark("Dark") }
 
 /** Immutable snapshot of every user setting. Colors are ARGB ints. */
@@ -75,10 +79,12 @@ data class KeyboardSettings(
     val toolTranslate: Boolean = false,
     val toolSwitch: Boolean = true,
     val toolSettings: Boolean = true,
-    val translateSource: String = "en",
+    val translateSource: String = "auto",
     val translateTarget: String = "es",
     val translateWifiOnly: Boolean = true,
+    val translateFavorites: List<String> = emptyList(),
     val clipboardHistory: Boolean = false,
+    val clipboardExpiry: ClipboardExpiry = ClipboardExpiry.OneHour,
     val pinnedClips: List<String> = emptyList(),
     /** Words the user added. They are never autocorrected and are offered as suggestions. */
     val myWords: List<String> = emptyList(),

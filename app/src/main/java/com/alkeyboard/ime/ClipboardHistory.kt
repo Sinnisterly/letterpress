@@ -5,28 +5,58 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** Pure list logic, split out so it can be tested without Android. Newest first, no duplicates, capped. */
-class ClipList(private val limit: Int = MAX_CLIPS) {
+/** Newest first, no duplicates, bounded in size and lifetime. */
+class ClipList(
+    private val limit: Int = MAX_CLIPS,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    retentionMillis: Long = 60 * 60 * 1000L,
+) {
+    private data class Entry(val text: String, val copiedAt: Long)
+    private var entries = emptyList<Entry>()
+    private var retention = retentionMillis.coerceAtLeast(1L)
     private val _items = MutableStateFlow<List<String>>(emptyList())
     val items: StateFlow<List<String>> = _items.asStateFlow()
 
-    fun add(text: String) {
-        val clean = text.trim()
-        if (clean.isEmpty() || clean.length > MAX_LENGTH) return
-        _items.value = (listOf(text) + _items.value.filterNot { it == text }).take(limit)
+    fun add(text: String) = add(text, 0L)
+
+    internal fun add(text: String, ageMillis: Long) {
+        if (ageMillis >= retention || text.isBlank() || text.length > MAX_LENGTH) return
+        val now = clock()
+        entries = (listOf(Entry(text, now - ageMillis.coerceAtLeast(0L))) + entries.filter { it.text != text && now - it.copiedAt < retention }).take(limit)
+        publish()
     }
 
+    fun setRetention(millis: Long) {
+        retention = millis.coerceAtLeast(1L)
+        prune()
+    }
+
+    fun prune() {
+        val now = clock()
+        entries = entries.filter { now - it.copiedAt < retention }
+        publish()
+    }
+
+    fun nextExpiryDelay(): Long? = entries.minOfOrNull { it.copiedAt }?.let { (retention - (clock() - it)).coerceAtLeast(1L) }
+
     fun remove(text: String) {
-        _items.value = _items.value.filterNot { it == text }
+        entries = entries.filterNot { it.text == text }
+        publish()
     }
 
     fun clear() {
-        _items.value = emptyList()
+        entries = emptyList()
+        publish()
     }
+
+    private fun publish() { _items.value = entries.map { it.text } }
 
     companion object {
         const val MAX_CLIPS = 30
@@ -52,7 +82,12 @@ internal class ClipboardCaptureGate {
  */
 class ClipboardHistory(context: Context) {
     private val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    private val list = ClipList()
+    private val list = ClipList(clock = SystemClock::elapsedRealtime)
+    private val handler = Handler(Looper.getMainLooper())
+    private var started = false
+    private var lastTimestamp: Long? = null
+    private var lifetime = 60 * 60 * 1000L
+    private val expire = Runnable { list.prune(); scheduleExpiry() }
     val items: StateFlow<List<String>> = list.items
 
     var enabled: () -> Boolean = { false }
@@ -63,31 +98,56 @@ class ClipboardHistory(context: Context) {
     private val listener = ClipboardManager.OnPrimaryClipChangedListener { capture(changed = true) }
 
     fun start() {
+        if (started) return
+        started = true
         manager.addPrimaryClipChangedListener(listener)
         capture()
     }
 
     fun stop() {
         manager.removePrimaryClipChangedListener(listener)
+        started = false
+        clear()
+    }
+
+    fun setRetention(millis: Long) {
+        val next = millis.coerceAtLeast(1L)
+        if (lifetime == next) return
+        lifetime = next
+        list.setRetention(lifetime)
+        scheduleExpiry()
+    }
+
+    private fun scheduleExpiry() {
+        handler.removeCallbacks(expire)
+        if (started) list.nextExpiryDelay()?.let { handler.postDelayed(expire, it) }
     }
 
     fun capture(changed: Boolean = false) {
         val historyEnabled = enabled()
-        if (!historyEnabled) list.clear()
+        if (!historyEnabled) clear()
+        list.prune()
+        scheduleExpiry()
         if (!gate.accepts(historyEnabled, recording(), changed)) return
         val clip = try {
             manager.primaryClip
         } catch (_: SecurityException) {
             null
         } ?: return
+        val stamp = clip.description.timestamp
+        // Opening another editor or reopening the panel is not another copy.
+        if (!changed && stamp == lastTimestamp) return
+        lastTimestamp = stamp
+        if (stamp > 0 && System.currentTimeMillis() - stamp >= lifetime) return
         if (isSensitive(clip.description) || clip.itemCount == 0) return
         val text = clip.getItemAt(0).text?.toString() ?: return
-        list.add(text)
+        list.add(text, if (stamp > 0) (System.currentTimeMillis() - stamp).coerceAtLeast(0L) else 0L)
+        scheduleExpiry()
     }
 
-    fun remove(text: String) = list.remove(text)
+    fun remove(text: String) { list.remove(text); scheduleExpiry() }
 
-    fun clear() = list.clear()
+    fun clear() { list.clear(); scheduleExpiry() }
 
     private fun isSensitive(d: ClipDescription): Boolean {
         val extras = d.extras ?: return false

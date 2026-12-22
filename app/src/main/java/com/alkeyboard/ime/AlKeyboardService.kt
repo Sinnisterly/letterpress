@@ -132,6 +132,7 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
                     WordEngines.clearLookupCaches()
                     previousLanguage = it.typingLanguage
                 }
+                clipboard.setRetention(it.clipboardExpiry.millis)
                 if (!it.clipboardHistory) clipboard.clear()
                 updatePolicy()
                 if (changedLanguage) controller.languageChanged()
@@ -294,7 +295,6 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
         lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
         store.clear()
         clipboard.stop()
-        translate.close()
         scope.cancel()
     }
 

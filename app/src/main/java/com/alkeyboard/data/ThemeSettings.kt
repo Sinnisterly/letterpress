@@ -25,6 +25,6 @@ fun KeyboardSettings.resetThemePage(page: ThemePage): KeyboardSettings {
         ThemePage.Extras -> copy(toolbar = d.toolbar, combineStrips = d.combineStrips, toolLabels = d.toolLabels,
             stripHeightDp = d.stripHeightDp, toolClipboard = d.toolClipboard, toolEdit = d.toolEdit,
             toolTranslate = d.toolTranslate, toolSwitch = d.toolSwitch, toolSettings = d.toolSettings,
-            translateWifiOnly = d.translateWifiOnly, emojiTheme = d.emojiTheme, activeProfile = null)
+            translateWifiOnly = d.translateWifiOnly, clipboardExpiry = d.clipboardExpiry, emojiTheme = d.emojiTheme, activeProfile = null)
     }
 }

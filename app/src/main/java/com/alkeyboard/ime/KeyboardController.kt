@@ -202,6 +202,8 @@ class KeyboardController(
         return input.text
     }
 
+    fun cancelTranslation() { translation = null }
+
     fun canApplyTranslation(replace: Boolean = false): Boolean {
         val (revision, input) = translation ?: return false
         return !policy.sensitive && revision == editRevision && input.text.isNotBlank() &&

@@ -1,6 +1,5 @@
 package com.alkeyboard
 
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -28,6 +27,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
@@ -116,7 +116,7 @@ class M1RegressionTest {
         val history = ClipboardHistory(context)
         history.enabled = { true }
         history.recording = { true }
-        manager.setPrimaryClip(ClipData.newPlainText("test", "sample"))
+        setClipboardTextForTest(manager, "sample")
         history.capture()
         assertEquals(listOf("sample"), history.items.value)
         history.enabled = { false }
@@ -130,17 +130,49 @@ class M1RegressionTest {
         val history = ClipboardHistory(context)
         history.enabled = { true }
         history.recording = { true }
-        manager.setPrimaryClip(ClipData.newPlainText("test", "ordinary"))
+        setClipboardTextForTest(manager, "ordinary")
         history.capture()
         history.recording = { false }
-        manager.setPrimaryClip(ClipData.newPlainText("test", "private"))
+        setClipboardTextForTest(manager, "private")
         history.capture(changed = true)
         history.recording = { true }
         history.capture()
         assertEquals(listOf("ordinary"), history.items.value)
-        manager.setPrimaryClip(ClipData.newPlainText("test", "next"))
+        setClipboardTextForTest(manager, "next")
         history.capture(changed = true)
         assertEquals(listOf("next", "ordinary"), history.items.value)
+    }
+
+    @Test
+    fun clearingRecentClipsDoesNotRecaptureTheSameSystemClip() {
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val history = ClipboardHistory(context)
+        history.enabled = { true }
+        history.recording = { true }
+        setClipboardTextForTest(manager, "sample")
+        history.capture()
+        assertEquals(listOf("sample"), history.items.value)
+        history.clear()
+        history.capture()
+        assertTrue(history.items.value.isEmpty())
+        setClipboardTextForTest(manager, "new copy")
+        history.capture(changed = true)
+        assertEquals(listOf("new copy"), history.items.value)
+    }
+
+    @Test
+    fun expiredSystemClipIsNotAdmittedWhenTheKeyboardOpens() {
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val history = ClipboardHistory(context)
+        history.enabled = { true }
+        history.recording = { true }
+        history.setRetention(60_000)
+        setClipboardTextForTest(manager, "old", System.currentTimeMillis() - 61_000)
+        history.capture()
+        assertTrue(history.items.value.isEmpty())
+        setClipboardTextForTest(manager, "fresh")
+        history.capture(changed = true)
+        assertEquals(listOf("fresh"), history.items.value)
     }
 
     @Test

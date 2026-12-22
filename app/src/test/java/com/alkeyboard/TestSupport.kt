@@ -1,6 +1,8 @@
 package com.alkeyboard
 
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.text.Editable
 import android.text.Selection
 import android.view.KeyEvent
@@ -44,4 +46,13 @@ class RecordingInputConnection(context: Context) : BaseInputConnection(View(cont
 fun testClipCipher(): ClipCipher {
     val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
     return ClipCipher { key }
+}
+
+/** Robolectric stamps clips with uptime; Android's ClipboardService uses wall-clock milliseconds. */
+fun setClipboardTextForTest(manager: ClipboardManager, text: String, timestamp: Long = System.currentTimeMillis()) {
+    val clip = ClipData.newPlainText("test", text)
+    manager.setPrimaryClip(clip)
+    val setter = clip.description.javaClass.getDeclaredMethod("setTimestamp", java.lang.Long.TYPE)
+    setter.isAccessible = true
+    setter.invoke(clip.description, timestamp)
 }
