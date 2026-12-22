@@ -25,6 +25,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -134,14 +141,14 @@ internal fun RowScope.ToolRow(
         val density = LocalDensity.current
         val wanted = settings.toolLabels
         val labelStyle = TextStyle(fontFamily = style.fontFamily, fontSize = style.actionLabelSize, fontWeight = FontWeight.Medium)
-        val widths = remember(tools.map { it.label }, labelStyle) {
+        val widths = remember(tools.map { it.label }, labelStyle, density, measurer) {
             tools.map { with(density) { measurer.measure(it.label, labelStyle, maxLines = 1).size.width.toDp() } }
         }
         fun needed(mode: ToolLabels, scale: Float): Dp = tools.indices.fold(0.dp) { sum, i ->
             val icon = if (mode != ToolLabels.Words) IconSize else 0.dp
             val word = if (mode != ToolLabels.Icons) widths[i] * scale else 0.dp
             val gap = if (mode == ToolLabels.Both) ChipGap else 0.dp
-            sum + icon + word + gap + ChipPad * 2
+            sum + icon + word + gap + ChipPad * 2 + (if (i > 0 && mode != ToolLabels.Icons) 1.dp else 0.dp)
         }
         // Try what was asked for, then the same with smaller words, then words alone, and last of all icons alone.
         val attempts = buildList {
@@ -152,11 +159,28 @@ internal fun RowScope.ToolRow(
             }
         }
         val (mode, scale) = attempts.firstOrNull { (m, sc) -> needed(m, sc) <= maxWidth } ?: (ToolLabels.Icons to 1f)
+        val capacity = if (needed(ToolLabels.Icons, 1f) <= maxWidth) tools.size else toolbarCapacity(maxWidth.value, tools.size)
+        var overflow by remember { mutableStateOf(false) }
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
-            tools.forEachIndexed { i, tool ->
-                // Icons are easy to tell apart. Words run together without a line between them.
+            tools.take(capacity).forEachIndexed { i, tool ->
                 if (i > 0 && mode != ToolLabels.Icons) Divider(style)
-                ToolChip(tool, mode, scale, style, haptic)
+                ToolChip(tool, if (capacity < tools.size) ToolLabels.Icons else mode, scale, style, haptic)
+            }
+            if (capacity < tools.size) {
+                Box {
+                    Box(Modifier.widthIn(min = 28.dp, max = 34.dp).fillMaxHeight().testTag("tool-overflow")
+                        .semantics { contentDescription = "More keyboard tools" }
+                        .clickable(role = Role.Button) { haptic(); overflow = true }, contentAlignment = Alignment.Center) {
+                        KeyLabel("···", style.action, style.actionLabelSize, style, weight = FontWeight.Bold)
+                    }
+                    DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }, containerColor = Color(0xff1f2126), properties = PopupProperties(focusable = false)) {
+                        tools.drop(capacity).forEach { tool ->
+                            DropdownMenuItem(text = { Text(tool.label, color = Color(0xffefece6)) },
+                                modifier = Modifier.testTag("tool-overflow-${tool.tag.removePrefix("tool-")}"),
+                                onClick = { overflow = false; haptic(); tool.onClick() })
+                        }
+                    }
+                }
             }
         }
     }
@@ -200,7 +224,11 @@ private fun RowScope.BarKey(
             .fillMaxHeight()
             .padding(2.dp)
             .testTag(tag)
-            .keyGestures(onPress = { if (enabled) haptic() }, onRelease = { inside -> if (inside && enabled) onTap() }),
+            .semantics {
+                role = Role.Button; contentDescription = label
+                if (enabled) onClick { haptic(); onTap(); true } else disabled()
+            }
+            .keyGestures(pressedFeedback = enabled && style.settings.pressedFeedback, onPress = { if (enabled) haptic() }, onRelease = { inside -> if (inside && enabled) onTap() }),
         contentAlignment = Alignment.Center,
     ) { KeyLabel(label, style.action.copy(alpha = if (enabled) 1f else 0.35f), style.actionLabelSize, style, weight = FontWeight.Medium) }
 }

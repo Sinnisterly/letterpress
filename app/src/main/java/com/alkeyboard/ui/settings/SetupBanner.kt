@@ -81,6 +81,10 @@ fun SetupBanner(onPrivacy: () -> Unit) {
     }
 
     if (status == ImeStatus.Ready) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("● Ready to type", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = Palette.Brass)
+            LinkButton("Keyboard picker", { showPicker() })
+        }
         if (wasPending) {
             var visible by remember { mutableStateOf(true) }
             LaunchedEffect(Unit) { delay(4000); visible = false; wasPending = false }
@@ -112,6 +116,11 @@ fun SetupBanner(onPrivacy: () -> Unit) {
                     "Android shows a standard warning when you turn on any keyboard, and it is explained on this screen before you see it. " +
                     "You can switch back to your old keyboard at any time.",
             )
+        }
+        Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (notEnabled) "1. Enable keyboard" else "✓ Keyboard enabled", Modifier.weight(1f),
+                style = MaterialTheme.typography.labelMedium, color = Palette.Brass)
+            Text("2. Select Letterpress", style = MaterialTheme.typography.labelMedium, color = if (notEnabled) Palette.Mist else Palette.Brass)
         }
         Text(
             if (notEnabled) {

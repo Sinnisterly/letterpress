@@ -138,6 +138,11 @@ class SettingsRepository(
         val oneHanded = stringPreferencesKey("one_hand_side")
         val hapticLevel = stringPreferencesKey("haptic_level")
         val emojiTheme = stringPreferencesKey("emoji_theme")
+        val adaptiveContrast = booleanPreferencesKey("adaptive_contrast")
+        val pressedFeedback = booleanPreferencesKey("pressed_feedback")
+        val animateBackground = booleanPreferencesKey("animate_background")
+        val activeProfile = stringPreferencesKey("active_profile")
+        val fontRevision = longPreferencesKey("font_revision")
         val pinned = stringPreferencesKey("pinned_clips")
         val myWords = stringPreferencesKey("my_words")
     }
@@ -219,6 +224,11 @@ class SettingsRepository(
             oneHanded = this[K.oneHanded]?.let { n -> OneHanded.entries.firstOrNull { it.name == n } } ?: d.oneHanded,
             hapticLevel = this[K.hapticLevel]?.let { n -> HapticLevel.entries.firstOrNull { it.name == n } } ?: d.hapticLevel,
             emojiTheme = this[K.emojiTheme]?.let { n -> EmojiTheme.entries.firstOrNull { it.name == n } } ?: d.emojiTheme,
+            adaptiveContrast = this[K.adaptiveContrast] ?: d.adaptiveContrast,
+            pressedFeedback = this[K.pressedFeedback] ?: d.pressedFeedback,
+            animateBackground = this[K.animateBackground] ?: d.animateBackground,
+            activeProfile = this[K.activeProfile],
+            fontRevision = this[K.fontRevision] ?: 0L,
             pinnedClips = decodeClips(this[K.pinned], clipCipher),
             myWords = this[K.myWords].orEmpty().lines().mapNotNull(::cleanWord).distinct().take(KeyboardSettings.MAX_MY_WORDS),
         )
@@ -308,6 +318,11 @@ class SettingsRepository(
         this[K.oneHanded] = s.oneHanded.name
         this[K.hapticLevel] = s.hapticLevel.name
         this[K.emojiTheme] = s.emojiTheme.name
+        this[K.adaptiveContrast] = s.adaptiveContrast
+        this[K.pressedFeedback] = s.pressedFeedback
+        this[K.animateBackground] = s.animateBackground
+        if (s.activeProfile == null) remove(K.activeProfile) else this[K.activeProfile] = s.activeProfile
+        this[K.fontRevision] = s.fontRevision
         // An unrelated setting must never erase pins if the Keystore is temporarily unavailable.
         val stored = this[K.pinned]
         if (s.pinnedClips != previous.pinnedClips) {

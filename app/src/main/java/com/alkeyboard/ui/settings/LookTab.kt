@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.alkeyboard.data.KeyboardSettings
@@ -21,13 +22,18 @@ private val ActionPresets = listOf(
 ).map { it.toInt() }
 
 @Composable
-fun LookTab(s: KeyboardSettings, vm: SettingsViewModel, onPickImage: () -> Unit) {
+fun LookTab(s: KeyboardSettings, vm: SettingsViewModel, onPickImage: () -> Unit, onRecrop: () -> Unit = {}, onPickAnimation: () -> Unit = onPickImage) {
     Column {
-        Section("Background", note = "Pick an image to sit behind the keys. You will crop it to fit the keyboard.", help = "Put your own picture behind the keys. Pick a photo, then drag and pinch to choose which part shows. The keys stay see-through, so the picture shows between them.") {
+        Section("Background", note = "Choose a photo, GIF or animated WebP. Crop it to fit the keyboard.", help = "Put your own picture behind the keys. Pick a photo, then drag and pinch to choose which part shows. The keys stay see-through, so the picture shows between them.") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 PrimaryButton(if (s.backgroundFile == null) "Choose image" else "Change image", onPickImage)
                 if (s.backgroundFile != null) QuietButton("Remove", vm::clearBackground)
             }
+            val media = remember(s.backgroundFile) { vm.backgrounds.media(s.backgroundFile) }
+            QuietButton("Choose animation", onPickAnimation, Modifier.fillMaxWidth().padding(top = 8.dp))
+            if (s.backgroundFile != null) QuietButton(if (media == null) "Recrop saved image" else "Recrop", onRecrop, Modifier.fillMaxWidth().padding(top = 8.dp))
+            if (media?.animated == true) ToggleRow("Animate background", s.animateBackground, { v -> vm.update { it.copy(animateBackground = v) } },
+                description = "Pauses when hidden or battery saver is on. Blur and pixelation use the still preview.")
         }
 
         Disclosure(
@@ -36,6 +42,14 @@ fun LookTab(s: KeyboardSettings, vm: SettingsViewModel, onPickImage: () -> Unit)
             summary = if (s.backgroundEffectCount == 0) "None on" else "${s.backgroundEffectCount} on",
             modifier = Modifier.padding(horizontal = 20.dp),
         ) { BackgroundEffects(s, vm) }
+
+        Section("Readability", note = "Keep the wallpaper visible while making key labels easier to read.") {
+            ToggleRow("Adaptive contrast", s.adaptiveContrast, { value -> vm.update { it.copy(adaptiveContrast = value) } },
+                description = "Choose readable label colors for the picture. Your saved colors stay unchanged.")
+            ToggleRow("Pressed-key feedback", s.pressedFeedback, { value -> vm.update { it.copy(pressedFeedback = value) } },
+                description = "A subtle highlight under each pressed key.")
+            QuietButton("Readability preset", { vm.update { it.copy(adaptiveContrast = true, pressedFeedback = true, dim = .25f) } }, Modifier.fillMaxWidth())
+        }
 
         Section("Colors", help = "Choose the color of the letters and of the action keys. Tap a swatch or type a hex code like #1E3A8A.") {
             ColorRow(
@@ -72,6 +86,7 @@ fun LookTab(s: KeyboardSettings, vm: SettingsViewModel, onPickImage: () -> Unit)
                 onCheckedChange = { v -> vm.update { it.copy(showSecondary = v) } },
             )
         }
+        KeyShapeOptions(s, vm)
     }
 }
 

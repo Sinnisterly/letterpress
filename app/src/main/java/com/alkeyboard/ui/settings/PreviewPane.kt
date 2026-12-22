@@ -27,11 +27,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.alkeyboard.data.BackgroundStore
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -118,6 +121,9 @@ fun PreviewPane(
     backgroundLoader: suspend (String, Int) -> ImageBitmap?,
     onUpdate: ((KeyboardSettings) -> KeyboardSettings) -> Unit,
     modifier: Modifier = Modifier,
+    initiallyExpanded: Boolean = true,
+    backgroundStore: BackgroundStore? = null,
+    practiceLabel: String = "Practice",
 ) {
     val editor = remember { PreviewEditor() }
     val context = LocalContext.current
@@ -162,7 +168,7 @@ fun PreviewPane(
         controller.onTextChanged = suggestionModel::refresh
     }
     val words by suggestionModel.items.collectAsState()
-    var showKeys by remember { mutableStateOf(true) }
+    var showKeys by rememberSaveable { mutableStateOf(initiallyExpanded) }
     var practicing by remember { mutableStateOf(false) }
     var practiceIndex by remember(settings.typingLanguage) { mutableIntStateOf(0) }
     var practiceResult by remember(settings.typingLanguage) { mutableStateOf<String?>(null) }
@@ -174,9 +180,9 @@ fun PreviewPane(
         suggestionModel.clear()
         practiceResult = null
     }
-    val family: FontFamily = remember(settings.fontFile) { fonts.family(settings.fontFile) }
-    val width = LocalContext.current.resources.displayMetrics.widthPixels
-    val background by produceState<ImageBitmap?>(null, settings.backgroundFile) {
+    val family: FontFamily = remember(settings.fontFile, settings.fontRevision) { fonts.family(settings.fontFile, settings.fontRevision) }
+    val width = LocalWindowInfo.current.containerSize.width.coerceAtLeast(320)
+    val background by produceState<ImageBitmap?>(null, settings.backgroundFile, width) {
         value = settings.backgroundFile?.let { backgroundLoader(it, width) }
     }
 
@@ -196,7 +202,7 @@ fun PreviewPane(
                 overflow = TextOverflow.StartEllipsis,
             )
             Text(
-                if (showKeys) "Hide" else "Show",
+                if (showKeys) "Collapse" else "Expand",
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .clickable(role = Role.Button) { showKeys = !showKeys }
@@ -206,7 +212,7 @@ fun PreviewPane(
                 color = Palette.Mist,
             )
             Text(
-                if (practicing) "Exit" else "Practice",
+                if (practicing) "Exit" else practiceLabel,
                 modifier = Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) {
                     practicing = !practicing
                     if (practicing) showKeys = true
@@ -245,6 +251,7 @@ fun PreviewPane(
                     suggestionIsCurrent = suggestionModel::canSelect,
                     swipe = if (settings.swipe) swipeTyper else null,
                     extras = extras,
+                    backgroundMedia = remember(settings.backgroundFile) { backgroundStore?.media(settings.backgroundFile) },
                 )
             }
         }

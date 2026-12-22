@@ -1,6 +1,8 @@
 package com.alkeyboard.ui.keyboard
 
 import android.view.HapticFeedbackConstants
+import androidx.core.graphics.scale
+import androidx.core.graphics.get
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -61,6 +63,15 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -77,6 +88,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import com.alkeyboard.data.EmojiTheme
 import com.alkeyboard.data.HapticLevel
 import com.alkeyboard.data.KeyboardSettings
+import com.alkeyboard.data.BackgroundMedia
 import com.alkeyboard.data.cleanWord
 import com.alkeyboard.data.OneHanded
 import com.alkeyboard.ime.KeyboardController
@@ -146,9 +158,33 @@ fun KeyboardView(
     applyNavigationInsets: Boolean = true,
     swipe: SwipeTyper? = null,
     extras: KeyboardExtras? = null,
+    backgroundMedia: BackgroundMedia? = null,
+    backgroundVisible: Boolean = true,
 ) {
     val state by controller.state.collectAsState()
-    val style = remember(settings, fontFamily) { KeyboardStyle(settings, fontFamily) }
+    // Use the full display height; the IME window itself is only as tall as the keyboard.
+    val displayHeight = LocalConfiguration.current.screenHeightDp
+    val density = LocalDensity.current
+    val rowScale = if (applyNavigationInsets) compactKeyboardScale(settings.heightScale, displayHeight, settings.keyboardHeightDp(), if (settings.numberRow) 5 else 4) else settings.heightScale
+    val compact = rowScale < settings.heightScale
+    val bottomPadding = if (compact) minOf(settings.bottomPaddingDp, 8) else settings.bottomPaddingDp
+    val stripHeight = if (compact) minOf(settings.stripHeightDp, 34f) else settings.stripHeightDp
+    val toolHeight = if (compact) 34f else KeyboardSettings.TOOL_ROW_DP
+    val physicalLabelLimit = (56f * rowScale) / (24f * 1.2f + 11f * 1.25f * settings.subTextScale)
+    val accessibilityFit = if (density.fontScale > 1f || compact) physicalLabelLimit / (settings.fontScale * density.fontScale) else 1f
+    val labelScale = minOf(1f, rowScale / settings.heightScale, accessibilityFit)
+    val sourceTones = remember(background, settings.adaptiveContrast) {
+        if (settings.adaptiveContrast) backdropTones(background) else null
+    }
+    val tones = remember(sourceTones, settings.dim, settings.brightness, settings.contrast, settings.invert,
+        settings.saturation, settings.hue, settings.sepia, settings.tintColor, settings.tintAmount, settings.bottomShade) {
+        sourceTones?.let { (top, bottom) -> filteredTone(top, settings, false) to filteredTone(bottom, settings, true) }
+    }
+    val style = remember(settings, fontFamily, rowScale, labelScale, tones) {
+        KeyboardStyle(settings, fontFamily, rowScale, labelScale,
+            input = tones?.let { readableColor(Color(settings.inputColor), it.first) } ?: Color(settings.inputColor),
+            action = tones?.let { readableColor(Color(settings.actionColor), it.second) } ?: Color(settings.actionColor))
+    }
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val geometry = remember(state.layer, settings.typingLanguage) { SwipeGeometry() }
@@ -186,7 +222,9 @@ fun KeyboardView(
     }
     val panel = state.layer == Layer.Clipboard || state.layer == Layer.Translate
     // Panels take the room of the letter rows and the strip, so the keyboard does not jump when one opens.
-    val panelHeight = style.rowHeight * (if (settings.numberRow) 5 else 4) + settings.stripRowsDp.dp
+    val stripRows = if (settings.combineStrips) (if (settings.hasStrip) stripHeight else 0f) else
+        (if (settings.suggestions) stripHeight else 0f) + (if (settings.toolbar) toolHeight else 0f)
+    val panelHeight = style.rowHeight * (if (settings.numberRow) 5 else 4) + stripRows.dp
     val handed = when (settings.oneHanded) {
         OneHanded.Off -> Alignment.TopStart
         OneHanded.Left -> Alignment.TopStart
@@ -195,18 +233,18 @@ fun KeyboardView(
     val widthFraction = if (settings.oneHanded == OneHanded.Off) 1f else settings.oneHandWidth
 
     Box(modifier.fillMaxWidth().testTag("keyboard")) {
-        KeyboardBackground(settings, background, Modifier.matchParentSize())
+        KeyboardBackground(settings, background, Modifier.matchParentSize(), backgroundMedia, backgroundVisible)
         Column(
             Modifier
                 .align(handed)
                 .fillMaxWidth(widthFraction)
                 .then(if (applyNavigationInsets) Modifier.windowInsetsPadding(WindowInsets.navigationBars) else Modifier)
-                .padding(bottom = settings.bottomPaddingDp.dp)
+                .padding(bottom = bottomPadding.dp)
                 .padding(start = 3.dp, end = 3.dp, top = 6.dp, bottom = 4.dp),
         ) {
             if (settings.hasStrip && !panel) {
                 val tools = settings.toolbar
-                val height = settings.stripHeightDp.dp
+                val height = stripHeight.dp
                 if (settings.combineStrips) {
                     val showTools = tools && (toolsOpen || !settings.suggestions)
                     Row(Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.CenterVertically) {
@@ -221,7 +259,7 @@ fun KeyboardView(
                     }
                 } else {
                     if (tools) {
-                        Row(Modifier.fillMaxWidth().height(KeyboardSettings.TOOL_ROW_DP.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().height(toolHeight.dp), verticalAlignment = Alignment.CenterVertically) {
                             ToolRow(settings, style, controller, extras, env.haptic)
                         }
                     }
@@ -529,7 +567,21 @@ private fun RowScope.TapKey(
             .weight(weight)
             .fillMaxHeight()
             .testTag(tag)
-            .keyGestures(
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = when (tag) {
+                    "key-emoji" -> "Emoji"
+                    "key-layer" -> "Change keyboard layer"
+                    "key-page" -> "More symbols"
+                    "key-shift" -> "Shift"
+                    "key-enter" -> env.presentation.enterLabel ?: "Enter"
+                    "key-domain" -> ".com"
+                    else -> tag.removePrefix("key-sym-")
+                }
+                onClick { env.haptic(); onTap(); true }
+                if (onHold != null) onLongClick(label = "Switch typing language") { env.haptic(); onHold(); true }
+            }
+            .keyGestures(pressedFeedback = env.settings.pressedFeedback,
                 onPress = {
                     session[0] = env.controller.editorSession
                     held[0] = false
@@ -580,7 +632,8 @@ private fun RowScope.BackspaceKey(env: KeyEnv, weight: Float) {
             .weight(weight)
             .fillMaxHeight()
             .testTag("key-backspace")
-            .keyGestures(
+            .semantics(mergeDescendants = true) { role = Role.Button; contentDescription = "Backspace"; onClick { env.haptic(); env.controller.backspace(); true } }
+            .keyGestures(pressedFeedback = env.settings.pressedFeedback,
                 onPress = {
                     env.haptic()
                     val session = env.controller.editorSession
@@ -608,7 +661,12 @@ private fun RowScope.SpaceKey(env: KeyEnv, weight: Float) {
             .weight(weight)
             .fillMaxHeight()
             .testTag("key-space")
-            .keyGestures(
+            .semantics(mergeDescendants = true) {
+                role = Role.Button; contentDescription = "Space"
+                onClick { env.haptic(); env.controller.space(); true }
+                env.onSwitch?.let { switch -> onLongClick(label = "Switch keyboard") { switch(); true } }
+            }
+            .keyGestures(pressedFeedback = env.settings.pressedFeedback,
                 onPress = {
                     env.haptic()
                     session[0] = env.controller.editorSession
@@ -699,12 +757,25 @@ private fun RowScope.LetterKey(
             .fillMaxHeight()
             .zIndex(if (preview != null) 1f else 0f)
             .testTag("key-${spec.id}")
+            .semantics {
+                role = Role.Button
+                contentDescription = label
+                onClick { env.haptic(); env.controller.typePrimary(spec.primary); true }
+                choices.firstOrNull()?.let { choice -> onLongClick(label = "Insert $choice") { env.controller.typeLiteral(choice); true } }
+                customActions = choices.drop(1).map { choice ->
+                    CustomAccessibilityAction("Insert $choice") {
+                        if (choice.any(Char::isLetter) && shift != ShiftState.Off) env.controller.typePrimary(choice)
+                        else env.controller.typeLiteral(choice)
+                        true
+                    }
+                }
+            }
             .onGloballyPositioned { c ->
                 keyBounds = c.boundsInRoot()
                 rootWidth = c.findRootCoordinates().size.width
                 env.geometry.update(spec.id, keyBounds)
             }
-            .keyGestures(
+            .keyGestures(pressedFeedback = env.settings.pressedFeedback,
                 onPress = {
                     env.haptic()
                     session[0] = env.controller.editorSession
@@ -906,10 +977,37 @@ private fun emojiDark(settings: KeyboardSettings, image: ImageBitmap?): Boolean 
 }
 
 private fun averageLuminance(image: ImageBitmap): Float = try {
-    val small = android.graphics.Bitmap.createScaledBitmap(image.asAndroidBitmap(), 16, 16, true)
+    val small = image.asAndroidBitmap().scale(16, 16, true)
     var sum = 0f
-    for (y in 0 until 16) for (x in 0 until 16) sum += Color(small.getPixel(x, y)).luminance()
+    for (y in 0 until 16) for (x in 0 until 16) sum += Color(small[x, y]).luminance()
     sum / 256f
 } catch (_: Exception) {
     0.2f
+}
+
+/** A tiny sample per wallpaper, split into letters and bottom action areas. Never samples animated frames. */
+private fun backdropTones(image: ImageBitmap?): Pair<Color, Color> {
+    if (image == null) return Color(0xffb8c8df) to Color(0xff35455f)
+    return try {
+        val small = image.asAndroidBitmap().scale(16, 16, true)
+        fun tone(start: Int, end: Int): Color {
+            var r = 0f; var g = 0f; var b = 0f
+            for (y in start until end) for (x in 0 until 16) {
+                val c = Color(small[x, y]); r += c.red; g += c.green; b += c.blue
+            }
+            val count = ((end - start) * 16).toFloat()
+            return Color(r / count, g / count, b / count)
+        }
+        tone(0, 12) to tone(12, 16)
+    } catch (_: Exception) { Color.Gray to Color.DarkGray }
+}
+
+private fun filteredTone(color: Color, settings: KeyboardSettings, bottom: Boolean): Color {
+    val matrix = backgroundMatrix(settings)
+    val amount = (1f - settings.dim) * if (bottom) (1f - settings.bottomShade * .6f) else 1f
+    fun component(index: Int, value: Float): Float {
+        val c = matrix?.let { (it[index] * color.red + it[index + 1] * color.green + it[index + 2] * color.blue + it[index + 3] * color.alpha + it[index + 4] / 255f) } ?: value
+        return (c.coerceIn(0f, 1f) * amount).coerceIn(0f, 1f)
+    }
+    return Color(component(0, color.red), component(5, color.green), component(10, color.blue))
 }

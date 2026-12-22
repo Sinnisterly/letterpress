@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.alkeyboard.data.KeyboardSettings
+import com.alkeyboard.data.BackgroundMedia
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
@@ -144,7 +145,7 @@ private fun pixelated(image: ImageBitmap, amount: Float): ImageBitmap {
 
 /** Everything the background can do: a color filter, pixelation, then overlays for vignette, shade, dim and grain. */
 @Composable
-internal fun KeyboardBackground(settings: KeyboardSettings, image: ImageBitmap?, modifier: Modifier) {
+internal fun KeyboardBackground(settings: KeyboardSettings, image: ImageBitmap?, modifier: Modifier, media: BackgroundMedia? = null, visible: Boolean = true) {
     Box(modifier.clipToBounds()) {
         val matrix = remember(settings) { backgroundMatrix(settings) }
         val filter = remember(matrix) { matrix?.let { ColorFilter.colorMatrix(ColorMatrix(it)) } }
@@ -171,6 +172,7 @@ internal fun KeyboardBackground(settings: KeyboardSettings, image: ImageBitmap?,
             } else {
                 Box(Modifier.fillMaxSize().background(DefaultBackdrop))
             }
+            AnimatedWallpaper(media, settings, visible)
         }
         if (settings.dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = settings.dim)))
         if (settings.bottomShade > 0f) {

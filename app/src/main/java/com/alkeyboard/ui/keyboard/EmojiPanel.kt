@@ -17,6 +17,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -59,7 +64,8 @@ fun EmojiPanel(
                     .fillMaxHeight()
                     .padding(2.dp)
                     .testTag("key-abc")
-                    .keyGestures(onPress = keyHaptic, onRelease = { inside -> if (inside) onBackToLetters() }),
+                    .semantics { role = Role.Button; contentDescription = "Return to keyboard"; onClick { keyHaptic(); onBackToLetters(); true } }
+                    .keyGestures(pressedFeedback = style.settings.pressedFeedback, onPress = keyHaptic, onRelease = { inside -> if (inside) onBackToLetters() }),
                 contentAlignment = Alignment.Center,
             ) { KeyLabel("ABC", style.action, style.actionLabelSize, style, weight = FontWeight.Medium) }
             Spacer(Modifier.weight(7f))

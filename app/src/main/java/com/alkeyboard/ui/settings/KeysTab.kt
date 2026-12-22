@@ -42,6 +42,8 @@ fun KeysTab(s: KeyboardSettings, vm: SettingsViewModel) {
     val map = s.keyMap
 
     Column {
+        KeyLayoutSizing(s, vm)
+        KeyLayoutOptions(s, vm)
         Section(
             "Customize keys",
             help = "Change what any key types. Tap a key, then set its main character and its hold characters.",
