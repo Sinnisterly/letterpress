@@ -52,6 +52,9 @@ class SuggestionModel(
     private val _items = MutableStateFlow<List<String>>(emptyList())
     val items: StateFlow<List<String>> = _items.asStateFlow()
     private var job: Job? = null
+    private var publishedRevision = -1L
+
+    fun canSelect(word: String): Boolean = enabled() && publishedRevision == controller.editRevision && word in _items.value
 
     fun refresh() {
         job?.cancel()
@@ -59,13 +62,21 @@ class SuggestionModel(
             clear()
             return
         }
+        clear()
+        val revision = controller.editRevision
+        val lookup = controller.suggestionLookup()
         job = scope.launch {
             delay(DEBOUNCE_MS)
-            _items.value = withContext(Dispatchers.Default) { controller.suggestions() }
+            val result = withContext(Dispatchers.Default) { lookup() }
+            if (revision == controller.editRevision && enabled()) {
+                publishedRevision = revision
+                _items.value = result
+            }
         }
     }
 
     fun clear() {
+        publishedRevision = -1L
         job?.cancel()
         if (_items.value.isNotEmpty()) _items.value = emptyList()
     }
@@ -82,6 +93,12 @@ class SwipeTyper(
 ) {
     private var decoder: SwipeDecoder? = null
     private var decoderFor: WordEngine? = null
+    private var job: Job? = null
+
+    fun cancel() {
+        job?.cancel()
+        job = null
+    }
 
     fun finish(scope: CoroutineScope, path: List<Pt>, keys: Map<Char, Pt>, keyWidth: Float) {
         val e = engine() ?: return
@@ -90,9 +107,11 @@ class SwipeTyper(
             decoderFor = e
         }
         val d = decoder ?: return
-        scope.launch {
+        val revision = controller.editRevision
+        cancel()
+        job = scope.launch {
             val words = withContext(Dispatchers.Default) { d.decode(path, keys, keyWidth, limit = 4) }
-            if (words.isNotEmpty()) controller.commitSwipe(words)
+            if (revision == controller.editRevision && words.isNotEmpty()) controller.commitSwipe(words)
         }
     }
 }

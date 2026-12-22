@@ -6,14 +6,37 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.zip.ZipInputStream
 
 data class InstallResult(val installed: List<String>, val rejected: Int) {
     val ok get() = installed.isNotEmpty()
 }
 
+private fun platformCanLoadFont(file: File): Boolean = try {
+    val buffer = file.inputStream().use { input ->
+        val channel = input.channel
+        val size = channel.size()
+        require(size in 1L..FontStore.MAX_FONT_BYTES)
+        val data = java.nio.ByteBuffer.allocateDirect(size.toInt())
+        while (data.hasRemaining()) {
+            check(channel.read(data) > 0)
+        }
+        data.flip()
+        data
+    }
+    val font = android.graphics.fonts.Font.Builder(buffer).build()
+    val family = android.graphics.fonts.FontFamily.Builder(font).build()
+    Typeface.CustomFallbackBuilder(family).build()
+    true
+} catch (_: Exception) {
+    false
+}
+
 /** Keeps installed fonts in [dir] (normally filesDir/fonts) and turns them into Compose font families. */
-class FontStore(private val dir: File) {
+class FontStore(private val dir: File, private val canLoadFont: (File) -> Boolean = ::platformCanLoadFont) {
 
     private val cache = HashMap<String, FontFamily>()
 
@@ -25,6 +48,7 @@ class FontStore(private val dir: File) {
      * Installs a .zip, .ttf or .otf from [input]. Zips are unpacked and only valid font files are kept.
      * Nothing else is ever written, and entry paths are ignored so an archive cannot escape [dir].
      */
+    @Synchronized
     fun install(fileName: String, input: InputStream): InstallResult {
         val lower = fileName.lowercase()
         return when {
@@ -35,59 +59,142 @@ class FontStore(private val dir: File) {
     }
 
     private fun installSingle(fileName: String, input: InputStream): InstallResult {
-        val saved = saveFont(fileName, input)
+        val saved = saveFont(dir, fileName, input)
         return if (saved != null) InstallResult(listOf(saved), 0) else InstallResult(emptyList(), 1)
     }
 
     private fun installZip(input: InputStream): InstallResult {
-        val installed = ArrayList<String>()
+        val staged = linkedSetOf<String>()
         var rejected = 0
+        dir.mkdirs()
+        val staging = try {
+            Files.createTempDirectory(dir.toPath(), "font-import-").toFile()
+        } catch (_: IOException) {
+            return InstallResult(emptyList(), 1)
+        }
         try {
             ZipInputStream(input.buffered()).use { zip ->
+                val budget = ArchiveBudget(zip)
                 var inspected = 0
-                while (inspected < MAX_ZIP_ENTRIES) {
+                while (true) {
                     val entry = zip.nextEntry ?: break
-                    inspected++
-                    if (entry.isDirectory) continue
+                    if (++inspected > MAX_ZIP_ENTRIES) throw ArchiveLimitException()
                     val base = entry.name.substringAfterLast('/').substringAfterLast('\\')
-                    if (base.startsWith(".") || !isFontName(base)) continue
-                    val saved = saveFont(base, zip)
-                    if (saved != null) installed += saved else rejected++
+                    if (!entry.isDirectory && !base.startsWith(".") && isFontName(base)) {
+                        val saved = saveFont(staging, base, budget)
+                        if (saved != null) staged += saved else rejected++
+                    }
+                    // Count skipped entries too, including the remainder of a rejected font.
+                    budget.drain()
                 }
             }
+            val installed = ArrayList<String>()
+            for (name in staged) {
+                if (moveIntoPlace(File(staging, name), File(dir, name))) installed += name else rejected++
+            }
+            return InstallResult(installed, rejected)
         } catch (_: IOException) {
-            rejected++
+            return InstallResult(emptyList(), rejected + 1)
         } catch (_: IllegalArgumentException) {
-            rejected++
+            return InstallResult(emptyList(), rejected + 1)
+        } finally {
+            staging.deleteRecursively()
         }
-        return InstallResult(installed, rejected)
     }
 
-    /** Reads up to the size cap, checks the file header, then moves it into place. Returns the stored name or null. */
-    private fun saveFont(rawName: String, input: InputStream): String? {
+    private class ArchiveLimitException : IOException("Font archive is too large")
+
+    private class ArchiveBudget(private val zip: ZipInputStream) : InputStream() {
+        private var remaining = MAX_ARCHIVE_BYTES
+
+        override fun read(): Int = zip.read().also { if (it >= 0) spend(1) }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val count = zip.read(b, off, minOf(len.toLong(), remaining + 1).toInt())
+            if (count > 0) spend(count)
+            return count
+        }
+
+        private fun spend(count: Int) {
+            remaining -= count
+            if (remaining < 0) throw ArchiveLimitException()
+        }
+
+        fun drain() {
+            val buffer = ByteArray(16 * 1024)
+            while (read(buffer) != -1) { /* Discard the rest of this entry. */ }
+        }
+    }
+
+    /** Reads a capped file, validates its table directory and replaces the old font atomically. */
+    private fun saveFont(targetDir: File, rawName: String, input: InputStream): String? {
         val name = sanitize(rawName)
         if (!isFontName(name)) return null
-        dir.mkdirs()
-        val tmp = File(dir, "$name.part")
+        targetDir.mkdirs()
+        val tmp = try { File.createTempFile("font-", ".part", targetDir) } catch (_: IOException) { return null }
         try {
             val head = ByteArray(4)
             val read = readHeader(input, head)
             if (read < 4 || !hasFontHeader(head)) return null
-            var total = read.toLong()
             tmp.outputStream().use { out ->
                 out.write(head)
-                total += copyCapped(input, out, MAX_FONT_BYTES - total)
+                copyCapped(input, out, MAX_FONT_BYTES - read)
             }
-            if (total > MAX_FONT_BYTES) return null
-            val target = File(dir, name)
-            if (target.exists() && !target.delete()) return null
-            if (!tmp.renameTo(target)) return null
-            return name
+            if (!validFontTables(tmp) || !canLoadFont(tmp)) return null
+            return if (moveIntoPlace(tmp, File(targetDir, name))) name else null
+        } catch (e: ArchiveLimitException) {
+            throw e
         } catch (_: IOException) {
             return null
         } finally {
             tmp.delete()
         }
+    }
+
+    private fun moveIntoPlace(source: File, target: File): Boolean = try {
+        Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        true
+    } catch (_: IOException) {
+        false
+    }
+
+    /** A signature alone is not a font. Verify every table reference stays inside the file. */
+    private fun validFontTables(file: File): Boolean = try {
+        RandomAccessFile(file, "r").use { font ->
+            val length = font.length()
+            fun uint() = font.readInt().toLong() and 0xffffffffL
+            fun validDirectory(offset: Long): Boolean {
+                if (offset < 0 || offset > length - 12) return false
+                font.seek(offset)
+                val format = font.readInt()
+                if (format !in setOf(0x00010000, 0x74727565, 0x4f54544f)) return false
+                val count = font.readUnsignedShort()
+                if (count == 0 || offset + 12L + count * 16L > length) return false
+                font.seek(offset + 12)
+                val tags = HashSet<Int>()
+                repeat(count) {
+                    val tag = font.readInt()
+                    if (!tags.add(tag)) return false
+                    font.readInt() // Checksum
+                    val tableOffset = uint()
+                    val tableLength = uint()
+                    if (tableOffset > length || tableLength > length - tableOffset) return false
+                }
+                return 0x68656164 in tags && 0x6d617870 in tags && 0x636d6170 in tags // head, maxp, cmap
+            }
+            if (font.readInt() != 0x74746366) {
+                validDirectory(0)
+            } else {
+                font.readInt() // Collection version
+                val count = uint()
+                if (count !in 1..1024 || 12L + count * 4L > length) false else {
+                    val offsets = List(count.toInt()) { uint() }
+                    offsets.all(::validDirectory)
+                }
+            }
+        }
+    } catch (_: IOException) {
+        false
     }
 
     private fun copyCapped(input: InputStream, out: OutputStream, limit: Long): Long {
@@ -155,6 +262,8 @@ class FontStore(private val dir: File) {
     companion object {
         const val MAX_FONT_BYTES = 20L * 1024 * 1024
         const val MAX_ZIP_ENTRIES = 300
+        const val MAX_ARCHIVE_BYTES = 64L * 1024 * 1024
+        const val MAX_DOWNLOAD_BYTES = MAX_FONT_BYTES * 2
 
         fun isFontName(name: String): Boolean {
             val l = name.lowercase()

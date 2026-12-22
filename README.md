@@ -124,7 +124,7 @@ The source is public so you do not have to take the privacy claims on trust. Her
 - The dependency list is in `gradle/libs.versions.toml`. Apart from ML Kit (next point), there is no analytics, advertising or crash reporting library.
 - Translate is optional and off by default. It uses Google's ML Kit, which runs the translation on the phone. As far as Google documents, ML Kit also reports performance and usage figures to Google. The About screen in the app says this in full.
 - The DaFont browser only opens dafont.com over HTTPS and only downloads from DaFont hosts.
-- Pinned clipboard clips are encrypted with a key held in the Android Keystore before they are saved. The clipboard list and Translate do nothing in password fields.
+- Clipboard history is off by default for new installations. Turn it on in Extras to keep recent copies in memory, or turn it off to clear them. Pinned clips are encrypted with a key held in the Android Keystore before they are saved. Sensitive clips are skipped, and the clipboard list and Translate are hidden or disabled in password and other private fields.
 - Autocorrect and suggestions use a word list stored in `app/src/main/assets`, and nothing you type leaves the phone.
 
 If you find a claim here that the code does not support, please open an issue.

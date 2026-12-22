@@ -63,11 +63,17 @@ internal object KeyGrid {
         rows.forEachIndexed { r, (letters, offset) -> letters.forEachIndexed { c, ch -> m[ch] = (c + offset) to r.toDouble() } }
     }
 
-    fun adjacent(a: Char, b: Char): Boolean {
-        val p = pos[a] ?: return false
-        val q = pos[b] ?: return false
-        return hypot(p.first - q.first, p.second - q.second) <= 1.2
+    // The keyboard geometry is fixed. Calculate adjacency once instead of inside every edit-distance cell.
+    private val neighbors = Array(26) { a ->
+        BooleanArray(26) { b ->
+            val p = pos.getValue('a' + a)
+            val q = pos.getValue('a' + b)
+            hypot(p.first - q.first, p.second - q.second) <= 1.2
+        }
     }
+
+    fun adjacent(a: Char, b: Char): Boolean =
+        a in 'a'..'z' && b in 'a'..'z' && neighbors[a - 'a'][b - 'a']
 }
 
 /** A correction candidate: the word, how far it is from what was typed, and a ranking score. */
@@ -139,10 +145,11 @@ class WordEngine(val dictionary: WordDictionary) {
     fun candidates(lower: String, maxCost: Double): List<Candidate> {
         val out = ArrayList<Candidate>()
         val n = lower.length
+        val buffers = EditBuffers(n + 3)
         for (i in 0 until dictionary.size) {
             val w = dictionary.wordAt(i)
             if (abs(w.length - n) > 2) continue
-            val cost = editCost(lower, w, maxCost)
+            val cost = editCost(lower, w, maxCost, buffers)
             if (cost > maxCost) continue
             val count = dictionary.countAt(i)
             // Same first letter is a strong sign of intent, so a different one costs a little extra.
@@ -199,13 +206,23 @@ class WordEngine(val dictionary: WordDictionary) {
          * Weighted edit distance with early exit. Neighboring keys are a cheaper substitution, a missing letter
          * (especially a doubled one) is cheaper than an extra one, and swapping two letters costs less than two edits.
          */
-        internal fun editCost(a: String, b: String, limit: Double): Double {
+        internal fun editCost(a: String, b: String, limit: Double): Double = editCost(a, b, limit, EditBuffers(b.length + 1))
+
+        private class EditBuffers(size: Int) {
+            val twoBack = DoubleArray(size)
+            val previous = DoubleArray(size)
+            val current = DoubleArray(size)
+        }
+
+        private fun editCost(a: String, b: String, limit: Double, buffers: EditBuffers): Double {
             val n = a.length
             val m = b.length
             if (abs(n - m) > limit + 1) return Double.MAX_VALUE
-            var prev2 = DoubleArray(m + 1)
-            var prev = DoubleArray(m + 1) { it.toDouble() }
-            var cur = DoubleArray(m + 1)
+            // Each lookup owns its buffers, reused across candidates to avoid thousands of short-lived arrays.
+            var prev2 = buffers.twoBack
+            var prev = buffers.previous
+            var cur = buffers.current
+            for (j in 0..m) prev[j] = j.toDouble()
             for (i in 1..n) {
                 cur[0] = i.toDouble()
                 var rowMin = cur[0]

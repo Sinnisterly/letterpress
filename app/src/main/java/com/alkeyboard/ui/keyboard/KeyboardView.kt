@@ -121,6 +121,7 @@ fun KeyboardView(
     background: ImageBitmap?,
     modifier: Modifier = Modifier,
     suggestions: List<String> = emptyList(),
+    suggestionIsCurrent: (String) -> Boolean = { true },
     applyNavigationInsets: Boolean = true,
     swipe: SwipeTyper? = null,
     extras: KeyboardExtras? = null,
@@ -150,7 +151,7 @@ fun KeyboardView(
     var toolsOpen by remember { mutableStateOf(false) }
     // Holding a suggestion adds it to My words.
     val addWord: (String) -> Unit = { word ->
-        if (cleanWord(word) != null && extras != null) {
+        if (suggestionIsCurrent(word) && !controller.policy.sensitive && cleanWord(word) != null && extras != null) {
             env.haptic()
             extras.onUpdate { it.withWord(word) }
         }
@@ -187,7 +188,7 @@ fun KeyboardView(
                         if (showTools) {
                             ToolRow(settings, style, controller, extras, env.haptic)
                         } else {
-                            SuggestionStrip(suggestions, style, controller::applySuggestion, addWord, Modifier.weight(1f))
+                            SuggestionStrip(suggestions, style, { word -> if (suggestionIsCurrent(word)) controller.applySuggestion(word) }, addWord, Modifier.weight(1f))
                         }
                     }
                 } else {
@@ -198,7 +199,7 @@ fun KeyboardView(
                     }
                     if (settings.suggestions) {
                         Row(Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.CenterVertically) {
-                            SuggestionStrip(suggestions, style, controller::applySuggestion, addWord, Modifier.weight(1f))
+                            SuggestionStrip(suggestions, style, { word -> if (suggestionIsCurrent(word)) controller.applySuggestion(word) }, addWord, Modifier.weight(1f))
                         }
                     }
                 }
@@ -278,6 +279,7 @@ private fun Modifier.swipeGestures(env: KeyEnv, onTrail: (List<Offset>) -> Unit)
     val enter = 18.dp.toPx()
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        val session = env.controller.editorSession
         val origin = env.geometry.origin
         val startKey = env.geometry.keyAt(down.position + origin) ?: return@awaitEachGesture
         val path = ArrayList<Offset>()
@@ -286,6 +288,7 @@ private fun Modifier.swipeGestures(env: KeyEnv, onTrail: (List<Offset>) -> Unit)
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
             val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (session != env.controller.editorSession) break
             if (!change.pressed) {
                 if (swiping) {
                     change.consume()
@@ -422,12 +425,16 @@ private fun RowScope.TapKey(
     onTap: () -> Unit,
     content: @Composable () -> Unit,
 ) {
+    val session = remember { LongArray(1) }
     Box(
         Modifier
             .weight(weight)
             .fillMaxHeight()
             .testTag(tag)
-            .keyGestures(onPress = env.haptic, onRelease = { inside -> if (inside) onTap() })
+            .keyGestures(
+                onPress = { session[0] = env.controller.editorSession; env.haptic() },
+                onRelease = { inside -> if (inside && session[0] == env.controller.editorSession) onTap() },
+            )
             .then(Modifier.keyChrome(env)),
         contentAlignment = Alignment.Center,
     ) { content() }
@@ -463,8 +470,9 @@ private fun RowScope.BackspaceKey(env: KeyEnv, weight: Float) {
             .keyGestures(
                 onPress = {
                     env.haptic()
+                    val session = env.controller.editorSession
                     env.controller.backspace()
-                    job[0] = env.scope.launch { env.controller.repeatBackspace() }
+                    job[0] = env.scope.launch { env.controller.repeatBackspace(session) }
                 },
                 onRelease = { job[0]?.cancel() },
                 onCancel = { job[0]?.cancel() },
@@ -477,6 +485,7 @@ private fun RowScope.BackspaceKey(env: KeyEnv, weight: Float) {
 @Composable
 private fun RowScope.SpaceKey(env: KeyEnv, weight: Float) {
     val stepPx = with(LocalDensity.current) { 24.dp.toPx() }
+    val session = remember { LongArray(1) }
     val travel = remember { FloatArray(1) }
     val dragged = remember { BooleanArray(1) }
     val held = remember { BooleanArray(1) }
@@ -489,30 +498,33 @@ private fun RowScope.SpaceKey(env: KeyEnv, weight: Float) {
             .keyGestures(
                 onPress = {
                     env.haptic()
+                    session[0] = env.controller.editorSession
                     travel[0] = 0f
                     dragged[0] = false
                     held[0] = false
                     holdJob[0] = env.scope.launch {
                         delay(SPACE_HOLD_MS)
-                        if (!dragged[0] && env.onSwitch != null) {
+                        if (session[0] == env.controller.editorSession && !dragged[0] && env.onSwitch != null) {
                             held[0] = true
                             env.onSwitch.invoke()
                         }
                     }
                 },
                 onDragX = { dx ->
-                    travel[0] += dx
-                    val steps = (travel[0] / stepPx).toInt()
-                    if (steps != 0) {
-                        dragged[0] = true
-                        holdJob[0]?.cancel()
-                        travel[0] -= steps * stepPx
-                        env.controller.dragCursor(steps)
+                    if (session[0] == env.controller.editorSession) {
+                        travel[0] += dx
+                        val steps = (travel[0] / stepPx).toInt()
+                        if (steps != 0) {
+                            dragged[0] = true
+                            holdJob[0]?.cancel()
+                            travel[0] -= steps * stepPx
+                            env.controller.dragCursor(steps)
+                        }
                     }
                 },
                 onRelease = { inside ->
                     holdJob[0]?.cancel()
-                    if (inside && !dragged[0] && !held[0]) env.controller.space()
+                    if (inside && session[0] == env.controller.editorSession && !dragged[0] && !held[0]) env.controller.space()
                 },
                 onCancel = { holdJob[0]?.cancel() },
             )
@@ -545,6 +557,7 @@ private fun RowScope.LetterKey(
     reserveSecondary: Boolean = true,
 ) {
     val holdJob = remember { arrayOfNulls<Job>(1) }
+    val session = remember { LongArray(1) }
     var keyWidth by remember { mutableIntStateOf(0) }
     val style = env.style
     val label = if (shift != ShiftState.Off) spec.primary.uppercase(Locale.ROOT) else spec.primary
@@ -564,13 +577,16 @@ private fun RowScope.LetterKey(
             .keyGestures(
                 onPress = {
                     env.haptic()
+                    session[0] = env.controller.editorSession
                     holdJob[0] = env.scope.launch {
-                        env.controller.beginHold(spec.id, spec.secondary, env.settings.holdDelayMs.toLong())
+                        env.controller.beginHold(spec.id, spec.secondary, env.settings.holdDelayMs.toLong(), session[0])
                     }
                 },
                 onRelease = { inside ->
                     holdJob[0]?.cancel()
-                    if (inside) env.controller.endHold(spec.id, spec.primary) else env.controller.cancelHold()
+                    if (session[0] == env.controller.editorSession) {
+                        if (inside) env.controller.endHold(spec.id, spec.primary) else env.controller.cancelHold()
+                    }
                 },
                 onCancel = {
                     holdJob[0]?.cancel()

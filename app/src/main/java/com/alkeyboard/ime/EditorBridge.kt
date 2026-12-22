@@ -4,6 +4,7 @@ import android.os.SystemClock
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 
 /** The few text operations the keyboard needs. The real one wraps an InputConnection. */
@@ -14,6 +15,7 @@ interface EditorBridge {
     fun moveCursor(steps: Int)
     fun enter()
     fun textBeforeCursor(max: Int): String
+    fun textAfterCursor(max: Int): String = ""
 
     /** Deletes [count] UTF-16 units before the cursor and inserts [text] in their place. */
     fun replaceBefore(count: Int, text: String)
@@ -24,11 +26,36 @@ interface EditorBridge {
     /** The whole field, as far as the app lets us read it. */
     fun fieldText(): String = ""
 
+    /** Captures the source and surrounding text before a translation starts. */
+    fun translationInput(): TranslationInput {
+        val selected = selectedText()
+        return TranslationInput(selected.ifEmpty { fieldText() }, selected.isNotEmpty(), true,
+            textBeforeCursor(4000), textAfterCursor(4000))
+    }
+
     /** Replaces the selection, or the whole field when nothing is selected. */
     fun replaceField(text: String) = Unit
+    fun replaceTranslation(text: String, expected: TranslationInput? = null): Boolean {
+        if (expected != null && translationInput() != expected) return false
+        replaceField(text)
+        return true
+    }
+    fun insertTranslation(text: String, expected: TranslationInput? = null): Boolean {
+        if (expected != null && translationInput() != expected) return false
+        commit(text)
+        return true
+    }
 
     fun editAction(action: EditAction) = Unit
 }
+
+data class TranslationInput(
+    val text: String,
+    val selection: Boolean,
+    val replaceSafe: Boolean,
+    val before: String,
+    val after: String,
+)
 
 enum class EditAction(val menuId: Int) {
     SelectAll(android.R.id.selectAll),
@@ -48,7 +75,18 @@ class InputConnectionEditor(
 
     override fun deleteBackward() {
         val ic = connection() ?: return
-        if (hasSelection(ic)) ic.commitText("", 1) else ic.sendKey(KeyEvent.KEYCODE_DEL)
+        if (hasSelection(ic)) {
+            ic.commitText("", 1)
+            return
+        }
+        val before = ic.getTextBeforeCursor(256, 0)?.toString()
+        if (before.isNullOrEmpty()) {
+            ic.sendKey(KeyEvent.KEYCODE_DEL)
+            return
+        }
+        val boundaries = android.icu.text.BreakIterator.getCharacterInstance().apply { setText(before) }
+        val start = boundaries.preceding(before.length).coerceAtLeast(0)
+        if (!ic.deleteSurroundingText(before.length - start, 0)) ic.sendKey(KeyEvent.KEYCODE_DEL)
     }
 
     override fun deleteWordBackward() {
@@ -78,7 +116,7 @@ class InputConnectionEditor(
         val ic = connection() ?: return
         val action = enterAction()
         if (action == EditorInfo.IME_ACTION_NONE || action == EditorInfo.IME_ACTION_UNSPECIFIED) {
-            ic.sendKey(KeyEvent.KEYCODE_ENTER)
+            if (!ic.commitText("\n", 1)) ic.sendKey(KeyEvent.KEYCODE_ENTER)
         } else {
             ic.performEditorAction(action)
         }
@@ -87,12 +125,17 @@ class InputConnectionEditor(
     override fun textBeforeCursor(max: Int): String =
         connection()?.getTextBeforeCursor(max, 0)?.toString().orEmpty()
 
+    override fun textAfterCursor(max: Int): String =
+        connection()?.getTextAfterCursor(max, 0)?.toString().orEmpty()
+
     override fun replaceBefore(count: Int, text: String) {
         val ic = connection() ?: return
         ic.beginBatchEdit()
-        ic.deleteSurroundingText(count, 0)
-        ic.commitText(text, 1)
-        ic.endBatchEdit()
+        try {
+            if (count == 0 || ic.deleteSurroundingText(count, 0)) ic.commitText(text, 1)
+        } finally {
+            ic.endBatchEdit()
+        }
     }
 
     override fun selectedText(): String = connection()?.getSelectedText(0)?.toString().orEmpty()
@@ -102,16 +145,47 @@ class InputConnectionEditor(
         return (ic.getTextBeforeCursor(FIELD_LIMIT, 0) ?: "").toString() + (ic.getTextAfterCursor(FIELD_LIMIT, 0) ?: "")
     }
 
-    override fun replaceField(text: String) {
-        val ic = connection() ?: return
-        ic.beginBatchEdit()
-        if (ic.getSelectedText(0).isNullOrEmpty()) {
-            val before = ic.getTextBeforeCursor(FIELD_LIMIT, 0)?.length ?: 0
-            val after = ic.getTextAfterCursor(FIELD_LIMIT, 0)?.length ?: 0
-            ic.deleteSurroundingText(before, after)
+    override fun translationInput(): TranslationInput {
+        val ic = connection() ?: return TranslationInput("", false, false, "", "")
+        val selected = ic.getSelectedText(0)?.toString().orEmpty()
+        val before = ic.getTextBeforeCursor(FIELD_LIMIT, 0)?.toString()
+        val after = ic.getTextAfterCursor(FIELD_LIMIT, 0)?.toString()
+        if (selected.isNotEmpty()) {
+            return TranslationInput(selected, true, true, before.orEmpty(), after.orEmpty())
         }
-        ic.commitText(text, 1)
-        ic.endBatchEdit()
+        val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
+        val text = before.orEmpty() + after.orEmpty()
+        val complete = before != null && after != null && before.length < FIELD_LIMIT && after.length < FIELD_LIMIT &&
+            extracted != null && extracted.startOffset == 0 && extracted.partialStartOffset < 0 &&
+            extracted.selectionStart == extracted.selectionEnd && extracted.text?.toString() == text
+        return TranslationInput(text, false, complete, before.orEmpty(), after.orEmpty())
+    }
+
+    override fun replaceField(text: String) { replaceTranslation(text) }
+
+    override fun insertTranslation(text: String, expected: TranslationInput?): Boolean {
+        val ic = connection() ?: return false
+        if (expected != null && translationInput() != expected) return false
+        return ic.commitText(text, 1)
+    }
+
+    override fun replaceTranslation(text: String, expected: TranslationInput?): Boolean {
+        val ic = connection() ?: return false
+        val input = translationInput()
+        if (!input.replaceSafe || (expected != null && expected != input)) return false
+        ic.beginBatchEdit()
+        return try {
+            if (input.selection) return ic.commitText(text, 1)
+            // Select the full source before committing. A rejected commit must not erase the original.
+            if (!ic.setSelection(0, input.text.length)) return false
+            val selected = ic.getSelectedText(0)?.toString()
+            if (selected == input.text && ic.commitText(text, 1)) true else {
+                ic.setSelection(input.before.length, input.before.length)
+                false
+            }
+        } finally {
+            ic.endBatchEdit()
+        }
     }
 
     override fun editAction(action: EditAction) {

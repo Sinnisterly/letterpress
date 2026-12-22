@@ -69,7 +69,7 @@ data class KeyboardSettings(
     val translateSource: String = "en",
     val translateTarget: String = "es",
     val translateWifiOnly: Boolean = true,
-    val clipboardHistory: Boolean = true,
+    val clipboardHistory: Boolean = false,
     val pinnedClips: List<String> = emptyList(),
     /** Words the user added. They are never autocorrected and are offered as suggestions. */
     val myWords: List<String> = emptyList(),

@@ -24,6 +24,8 @@ class ClipCipher(private val key: () -> SecretKey) {
         null
     } catch (_: java.security.ProviderException) {
         null
+    } catch (_: java.io.IOException) {
+        null
     }
 
     /** Returns null for data that was not sealed here, was altered, or was sealed with a lost key. */

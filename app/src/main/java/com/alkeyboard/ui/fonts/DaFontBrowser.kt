@@ -34,9 +34,6 @@ import com.alkeyboard.ui.settings.Palette
 
 private const val START_URL = "https://www.dafont.com"
 
-/** True only for dafont.com and its subdomains, so the in-app browser cannot be steered to other sites. */
-fun isDaFontHost(host: String?): Boolean = host != null && (host == "dafont.com" || host.endsWith(".dafont.com"))
-
 /**
  * DaFont inside the app. Zip, .ttf and .otf downloads are intercepted and handed to [onDownload],
  * which installs the font. The page gets no access to the app: no JavaScript bridge, no file access.
