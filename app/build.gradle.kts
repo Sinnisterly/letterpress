@@ -5,32 +5,56 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val keystoreProps = Properties().apply {
-    val f = rootProject.file("keystore.properties")
-    if (f.exists()) f.inputStream().use { load(it) }
+val releaseVersion = Properties().apply {
+    rootProject.file("version.properties").inputStream().use { load(it) }
 }
+val releaseName = releaseVersion.getProperty("versionName").orEmpty()
+val releaseCode = releaseVersion.getProperty("versionCode")?.toIntOrNull()
+require(releaseName.matches(Regex("[0-9]+[.][0-9]+[.][0-9]+")) && releaseCode != null && releaseCode in 1..2_100_000_000) {
+    "Set a valid versionName and versionCode in version.properties."
+}
+
+val signingNames = mapOf(
+    "storeFile" to "LETTERPRESS_STORE_FILE",
+    "storePassword" to "LETTERPRESS_STORE_PASSWORD",
+    "keyAlias" to "LETTERPRESS_KEY_ALIAS",
+    "keyPassword" to "LETTERPRESS_KEY_PASSWORD",
+)
+val environmentSigning = signingNames.mapValues { (_, env) -> providers.environmentVariable(env).orNull }
+val signingValues = if (environmentSigning.values.any { it != null }) {
+    environmentSigning
+} else {
+    val local = Properties().apply {
+        rootProject.file("keystore.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+    }
+    signingNames.mapValues { (name, _) -> local.getProperty(name) }
+}
+val missingSigning = signingNames.keys.filter { signingValues[it].isNullOrBlank() }
+val releaseKeyFile = signingValues["storeFile"]?.takeIf { it.isNotBlank() }?.let { rootProject.file(it) }
+val releaseSigningReady = missingSigning.isEmpty() && releaseKeyFile?.isFile == true
 
 android {
     namespace = "com.alkeyboard"
     compileSdk { version = release(37) { minorApiLevel = 1 } }
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         applicationId = "com.alkeyboard"
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = releaseCode!!
+        versionName = releaseName
         // ML Kit Translate ships native code for four ABIs, about 60 MB in all. Every current Samsung phone is arm64.
         ndk { abiFilters += "arm64-v8a" }
     }
 
     signingConfigs {
-        if (keystoreProps.isNotEmpty()) {
+        if (releaseSigningReady) {
             create("release") {
-                storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
-                storePassword = keystoreProps.getProperty("storePassword")
-                keyAlias = keystoreProps.getProperty("keyAlias")
-                keyPassword = keystoreProps.getProperty("keyPassword")
+                storeFile = releaseKeyFile
+                storePassword = signingValues["storePassword"]
+                keyAlias = signingValues["keyAlias"]
+                keyPassword = signingValues["keyPassword"]
             }
         }
     }
@@ -67,6 +91,18 @@ android {
         warningsAsErrors = false
     }
 }
+
+// Release tasks must not quietly produce an unsigned artifact. Debug builds need no release key.
+val requireReleaseSigning = tasks.register("requireReleaseSigning") {
+    doLast {
+        check(missingSigning.isEmpty()) {
+            "Release signing is incomplete. Set ${missingSigning.joinToString()} in keystore.properties or the release environment."
+        }
+        check(releaseSigningReady) { "Release keystore not found. Check storeFile without exposing the key or passwords." }
+    }
+}
+tasks.matching { it.name in setOf("preReleaseBuild", "assembleRelease", "packageRelease", "bundleRelease", "signReleaseBundle") }
+    .configureEach { dependsOn(requireReleaseSigning) }
 
 dependencies {
     implementation(platform(libs.androidx.compose.bom))

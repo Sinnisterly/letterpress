@@ -24,11 +24,16 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
-      - name: Install the Android SDK platform if needed
+      - name: Install the Android SDK platform and build tools if needed
         run: |
           if [ ! -f "$ANDROID_HOME/platforms/android-37.1/android.jar" ]; then
             sdkmanager 'platforms;android-37.1'
           fi
+          if [ ! -f "$ANDROID_HOME/build-tools/36.0.0/zipalign" ]; then
+            sdkmanager 'build-tools;36.0.0'
+          fi
+      - name: Verify release tooling
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Run unit tests
         run: ./gradlew --no-daemon --max-workers=2 :app:testDebugUnitTest
       - name: Run lint and build the debug APK

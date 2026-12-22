@@ -33,9 +33,10 @@ private val Points = listOf(
     "What is saved" to "Your colors, sizes, key changes, background images and locally retained wallpaper sources, installed fonts, named themes and words you add to My words stay on this phone. Uninstalling removes these app files. Theme backups you explicitly export stay in the location you choose and include appearance, mappings, wallpaper and font, not clipboard items or personal writing data.",
     "Network use" to "Internet access is used by the DaFont browser, which loads dafont.com when opened, and the translation library for model downloads and SDK diagnostics. The text you type is not sent to a translation server.",
     "Writing help" to "Autocorrect, suggestions and swipe typing use bundled English and Spanish word and phrase data. Optional personal learning stores encrypted word preferences separately for each typing language, not sentences or swipe paths, on this phone. It is off by default, excludes private fields, and can be reset or turned off to erase learned preferences. The writing helpers are off in password, email and web address fields. No word you type is sent anywhere.",
-    "Translate" to "Translate is optional and starts off. Google ML Kit translates and identifies languages on the phone. Auto detection is bundled; translation language packs are about 30 MB each and can be downloaded or removed from the Translate panel. No translated text or input is sent to Google according to its ML Kit terms. Google documents SDK diagnostics, including device and app details, performance, and identified or selected languages. The app does not keep translation text or search history. Translation can be less accurate between two non-English languages because ML Kit translates via English.",
+    "Translate" to "Translate is optional and starts off. Google ML Kit translates and identifies languages on the phone. Auto detection is bundled; translation language packs are about 30 MB each and can be downloaded or removed from the Translate panel. No translated text or input is sent to Google according to its ML Kit terms. Google documents SDK diagnostics, including device and app details, per-installation identifiers, performance, input and output sizes, and identified or selected languages. The library may initialize independently of the Translate panel. The app does not keep translation text or search history. Translation can be less accurate between two non-English languages because ML Kit translates via English.",
     "Clipboard" to "Clipboard history starts off. If enabled, recent copies stay in memory for the selected expiry time (one hour by default), until history is cleared or the keyboard stops. Only manually pinned clips are saved, encrypted with a key held in the Android Keystore. The clipboard search is local and temporary. Clips marked sensitive and clipboard history in password or other private fields are skipped.",
-    "Fonts" to "Fonts you download keep their own licenses. Many on DaFont are free for personal use only.",
+    "Fonts" to "Fonts you download keep their own licenses. Many on DaFont are free for personal use only. The optional in-app browser visits DaFont, which receives normal web requests such as IP address, browser details and any site cookies. The site can load its own external resources. Do not enter private information into the font browser.",
+    "Translation accuracy" to "Translations are provided by Google Translate. Google disclaims express and implied warranties for translation accuracy, reliability, merchantability, fitness for a particular purpose and noninfringement. Review translations before using them.",
 )
 
 @Composable
@@ -103,6 +104,15 @@ fun PrivacyScreen(onClose: () -> Unit) {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://ko-fi.com/loathed")))
             })
             Text("Privacy", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleLarge, color = Palette.Paper)
+            LinkButton("Privacy policy", {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Sinnisterly/letterpress/blob/main/docs/privacy.md")))
+            })
+            LinkButton("Google Translate", {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://translate.google.com/")))
+            })
+            LinkButton("Google translation terms and disclaimer", {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://docs.cloud.google.com/translate/attribution#disclaimer")))
+            })
             Points.forEach { (title, body) ->
                 Text(title, Modifier.padding(top = 24.dp), style = MaterialTheme.typography.titleMedium, color = Palette.Paper)
                 Text(body, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyLarge, color = Palette.Mist)

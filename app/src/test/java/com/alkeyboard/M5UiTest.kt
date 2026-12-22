@@ -8,8 +8,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -110,13 +112,16 @@ class M5UiTest {
         val settings = KeyboardSettings(translateSource = "en", translateTarget = "es")
         rule.setContent { TranslatePanel(settings, KeyboardStyle(settings, FontFamily.Default), controller, engine, {}, {}, panel) }
         rule.runOnIdle { assertEquals(0, backend.calls) }
+        rule.onNodeWithContentDescription("Powered by Google Translate").assertDoesNotExist()
         rule.onNodeWithTag("translate-replace").assertIsNotEnabled()
         rule.onNodeWithTag("translate-run").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("hola").assertExists()
+        rule.onNodeWithContentDescription("Powered by Google Translate").assertIsDisplayed()
         assertEquals("hello", input.text)
         rule.onNodeWithTag("translate-replace").performClick()
         assertEquals("hola", input.text)
+        rule.onNodeWithContentDescription("Powered by Google Translate").assertDoesNotExist()
     }
 
     @Test fun stoppingTranslationDiscardsLateOutput() {

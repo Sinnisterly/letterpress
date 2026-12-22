@@ -1,10 +1,12 @@
 package com.alkeyboard.ui.keyboard
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
@@ -44,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -55,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.alkeyboard.R
 import com.alkeyboard.data.KeyboardSettings
 import com.alkeyboard.data.ToolLabels
 import com.alkeyboard.ime.ClipboardHistory
@@ -221,6 +225,7 @@ private fun RowScope.BarKey(
     haptic: () -> Unit,
     tag: String,
     enabled: Boolean = true,
+    labelScale: Float = 1f,
     onTap: () -> Unit,
 ) {
     Box(
@@ -235,7 +240,7 @@ private fun RowScope.BarKey(
             }
             .keyGestures(pressedFeedback = enabled && style.settings.pressedFeedback, onPress = { if (enabled) haptic() }, onRelease = { inside -> if (inside && enabled) onTap() }),
         contentAlignment = Alignment.Center,
-    ) { KeyLabel(label, style.action.copy(alpha = if (enabled) 1f else 0.35f), style.actionLabelSize, style, weight = FontWeight.Medium) }
+    ) { KeyLabel(label, style.action.copy(alpha = if (enabled) 1f else 0.35f), style.actionLabelSize * labelScale, style, weight = FontWeight.Medium) }
 }
 
 /** A short vertical line between buttons in a bottom bar. */
@@ -536,14 +541,23 @@ fun TranslatePanel(
                         }
                         message != null -> message!!
                         output != null -> output!!.text
-                        else -> "Type or select text, then tap Translate. Text stays on your phone."
+                        else -> "Type or select text, then tap Translate with Google. Text stays on your phone."
                     }
                     if (output != null && !busy) Text("${nameOf(output!!.source)} → ${nameOf(settings.translateTarget)}",
                         color = style.action.copy(alpha = .7f), fontFamily = style.fontFamily, fontSize = 12.sp)
+                    if (output != null && !busy) {
+                        Box(Modifier.padding(top = 5.dp).background(Color.White, RoundedCornerShape(4.dp)).padding(5.dp)) {
+                            Image(
+                                painter = painterResource(R.drawable.google_translate_attribution),
+                                contentDescription = "Powered by Google Translate",
+                                modifier = Modifier.widthIn(max = 176.dp).fillMaxWidth().aspectRatio(11f),
+                            )
+                        }
+                    }
                     Text(shown, modifier = Modifier.padding(top = 5.dp).testTag("translate-output"), color = style.action,
                         fontFamily = style.fontFamily, fontSize = 16.sp)
                     if (output != null && !busy) {
-                        Text("Powered by Google Translate · Review before inserting or replacing.",
+                        Text("Review before inserting or replacing.",
                             Modifier.padding(top = 6.dp), color = style.action.copy(alpha = .7f), fontSize = 11.sp)
                         Text(if (replaceAllowed) "Insert adds after the selection or at the cursor. Replace uses the unchanged source."
                             else "Only Insert is available because the complete field could not be read.",
@@ -559,7 +573,8 @@ fun TranslatePanel(
             if (busy) {
                 BarKey("Stop", 2.7f, style, haptic, "translate-cancel") { stop() }
             } else {
-                BarKey("Translate", 2.7f, style, haptic, "translate-run", enabled = !hidden && picking == null && engine != null) { run() }
+                BarKey("Translate with Google", 3.1f, style, haptic, "translate-run",
+                    enabled = !hidden && picking == null && engine != null, labelScale = .68f) { run() }
             }
             BarDivider(style)
             BarKey("Insert", 1.9f, style, haptic, "translate-insert", enabled = hasOutput) {

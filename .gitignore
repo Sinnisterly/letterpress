@@ -8,3 +8,12 @@ keystore.properties
 .idea/
 *.iml
 captures/
+
+# Local build and signing artifacts
+dist/
+__pycache__/
+*.pyc
+*.p12
+*.pfx
+*.pkcs12
+*.keystore.properties
