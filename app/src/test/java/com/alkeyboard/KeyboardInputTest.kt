@@ -3,6 +3,7 @@ package com.alkeyboard
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.down
@@ -15,6 +16,8 @@ import com.alkeyboard.ime.InputConnectionEditor
 import com.alkeyboard.ime.KeyboardController
 import com.alkeyboard.ime.Layer
 import com.alkeyboard.ime.ShiftState
+import com.alkeyboard.ime.SwipeTyper
+import com.alkeyboard.ime.WordEngine
 import com.alkeyboard.ui.keyboard.KeyboardView
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -59,6 +62,30 @@ class KeyboardInputTest {
         listOf("key-q", "key-w", "key-e").forEach(::tap)
         assertEquals("qwe", ic.text)
         assertEquals(listOf("q", "w", "e"), ic.commits)
+    }
+
+    @Test
+    fun overlappingThumbTapsStayIndependentWithSwipeEnabled() {
+        val engine = WordEngine(TestDictionary.dictionary)
+        controller = KeyboardController(InputConnectionEditor({ ic }), engine = { engine })
+        val swipe = SwipeTyper(controller) { engine }
+        rule.setContent {
+            KeyboardView(controller, KeyboardSettings(haptics = false), FontFamily.Default, background = null,
+                applyNavigationInsets = false, swipe = swipe)
+        }
+        val root = rule.onRoot()
+        val origin = root.fetchSemanticsNode().boundsInRoot.topLeft
+        val q = rule.onNodeWithTag("key-q").fetchSemanticsNode().boundsInRoot.center - origin
+        val w = rule.onNodeWithTag("key-w").fetchSemanticsNode().boundsInRoot.center - origin
+        root.performTouchInput {
+            down(0, q)
+            down(1, w)
+            up(0)
+            up(1)
+        }
+        rule.waitForIdle()
+        assertEquals("qw", ic.text)
+        assertEquals(listOf("q", "w"), ic.commits)
     }
 
     @Test

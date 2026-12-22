@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.alkeyboard.ime.practiceScore
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -145,6 +146,7 @@ fun PreviewPane(
     SideEffect {
         controller.policy = TypingPolicy(
             autocorrect = settings.autocorrect,
+            correctionMode = settings.correctionMode,
             autoCapitalize = settings.autoCapitalize,
             doubleSpacePeriod = settings.doubleSpacePeriod,
         )
@@ -152,6 +154,16 @@ fun PreviewPane(
     }
     val words by suggestionModel.items.collectAsState()
     var showKeys by remember { mutableStateOf(true) }
+    var practicing by remember { mutableStateOf(false) }
+    var practiceIndex by remember { mutableIntStateOf(0) }
+    var practiceResult by remember { mutableStateOf<String?>(null) }
+    fun resetPractice() {
+        swipeTyper.cancel()
+        editor.clear()
+        controller.reset()
+        suggestionModel.clear()
+        practiceResult = null
+    }
     val family: FontFamily = remember(settings.fontFile) { fonts.family(settings.fontFile) }
     val width = LocalContext.current.resources.displayMetrics.widthPixels
     val background by produceState<ImageBitmap?>(null, settings.backgroundFile) {
@@ -183,6 +195,32 @@ fun PreviewPane(
                 style = MaterialTheme.typography.labelLarge,
                 color = Palette.Mist,
             )
+            Text(
+                if (practicing) "Exit" else "Practice",
+                modifier = Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) {
+                    practicing = !practicing
+                    if (practicing) showKeys = true
+                    resetPractice()
+                }.padding(start = 12.dp, top = 14.dp, bottom = 14.dp),
+                style = MaterialTheme.typography.labelLarge,
+                color = Palette.Mist,
+            )
+        }
+        if (practicing) {
+            val target = PracticePhrases[practiceIndex]
+            Text("Try typing or swiping this phrase:", style = MaterialTheme.typography.labelLarge, color = Palette.Mist)
+            Text(target, style = MaterialTheme.typography.bodyLarge, color = Palette.Paper)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LinkButton("Check", {
+                    val result = practiceScore(target, editor.text)
+                    practiceResult = "${result.errors} word errors out of ${result.expectedWords} words"
+                })
+                LinkButton("Next phrase", {
+                    practiceIndex = (practiceIndex + 1) % PracticePhrases.size
+                    resetPractice()
+                })
+            }
+            practiceResult?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = Palette.Brass) }
         }
         Spacer(Modifier.height(8.dp))
         if (showKeys) {
@@ -213,3 +251,14 @@ private fun tapeText(editor: PreviewEditor): AnnotatedString = buildAnnotatedStr
     }
 }
 
+
+
+private val PracticePhrases = listOf(
+    "Good morning, how are you?",
+    "I want to go to the store.",
+    "It's too late to go.",
+    "See you tomorrow, my friend.",
+    "Thank you for the help.",
+    "I would love to try something different.",
+    "The keyboard should feel fast and accurate.",
+)

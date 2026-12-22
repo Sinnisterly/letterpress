@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -59,6 +60,8 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var settings: StateFlow<KeyboardSettings>
+    private lateinit var displaySettings: StateFlow<KeyboardSettings>
+    private var learningSaveWarning = false
     private lateinit var fonts: FontStore
     private lateinit var backgrounds: BackgroundStore
     private var editorInfo: EditorInfo? = null
@@ -93,11 +96,28 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
         backgrounds = BackgroundStore(filesDir)
         repo = settingsRepository()
         settings = repo.settings.stateIn(scope, SharingStarted.Eagerly, KeyboardSettings())
+        displaySettings = settings.map { it.copy(learnedWords = emptyMap()) }
+            .stateIn(scope, SharingStarted.Eagerly, KeyboardSettings())
         WordEngines.start(this)
         clipboard.enabled = { settings.value.clipboardHistory }
         clipboard.recording = { !privateField }
         clipboard.start()
         controller.onTextChanged = suggestionModel::refresh
+        controller.onLearn = { event ->
+            scope.launch {
+                try {
+                    repo.recordLearning(event)
+                    learningSaveWarning = false
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (!learningSaveWarning) {
+                        learningSaveWarning = true
+                        android.widget.Toast.makeText(this@AlKeyboardService, "Could not save writing preferences.", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
         scope.launch {
             settings.collect {
                 WordEngines.myWords = it.myWords
@@ -130,7 +150,7 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
 
     @Composable
     private fun KeyboardRoot() {
-        val current by settings.collectAsState()
+        val current by displaySettings.collectAsState()
         val family = remember(current.fontFile) { fonts.family(current.fontFile) }
         val width = resources.displayMetrics.widthPixels
         val background by produceState<ImageBitmap?>(null, current.backgroundFile) {
@@ -228,6 +248,7 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
         proseField.value = false
         swipeTyper.cancel()
         suggestionModel.clear()
+        WordEngines.ready?.clearLookupCache()
         controller.reset()
     }
 
@@ -294,6 +315,9 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
             autoCapitalize = s.autoCapitalize && prose && type and EditorInfo.TYPE_TEXT_FLAG_CAP_SENTENCES != 0,
             doubleSpacePeriod = s.doubleSpacePeriod && prose,
             sensitive = privateField,
+            correctionMode = s.correctionMode,
+            learningEpoch = s.learningEpoch.takeIf { s.learningEnabled && prose && !noSuggestions && !privateField && inputViewActive },
+            learnedWords = if (s.learningEnabled && prose && !noSuggestions && !privateField) s.learnedWords else emptyMap(),
         )
         controller.refreshAutoShift()
     }

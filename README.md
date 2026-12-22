@@ -24,12 +24,13 @@ The screenshots use a plain generated background and test text. Nothing in them 
 - A QWERTY layout with number and symbol layers, an emoji panel, and an optional number row
 - Hold a key to type the small character, with a hold time you can set from 200 to 600 ms
 - Shift with double tap for caps lock, backspace that speeds up from letters to words as you hold it, and a space bar you can drag to move the cursor
-- Autocorrect, word suggestions and swipe typing, all on the phone, English only
+- Autocorrect with adjustable strength, context-aware suggestions, next-word predictions and swipe typing, all on the phone, English only
+- Optional encrypted personal learning that can be reset or switched off at any time
 - My words, a list of names and slang that autocorrect leaves alone and the suggestion bar offers. Add a word in the Typing tab, or press and hold it in the suggestion bar
 - A toolbar above the suggestions with clipboard history, translate, select all, copy, cut and paste
 - Custom fonts: import a `.ttf` or `.otf` file, or browse DaFont inside the app and install from there
 - Text effects (shadow, outline, glow), key colors from a hex field, presets or a color wheel, and one-handed modes
-- A settings app with a live preview of the keyboard at the top, and a button at the bottom that puts every setting back to its default
+- A settings app with a live keyboard preview and a typing practice mode with sample phrases, and a button at the bottom that puts every setting back to its default
 
 ## Setting it up
 
@@ -89,6 +90,8 @@ Clone the repository, then from its folder:
 
 On Windows, use `gradlew.bat` in place of `./gradlew`. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. Debug builds are signed with the standard Android debug key, so they install without any setup.
 
+For an on-device typing check, open the settings preview and tap **Practice**. Use the supplied phrases with taps and swipes, choose alternatives when needed, and tap Check to count word errors. The practice text stays in the preview and does not train personal learning. Also try the real keyboard in a regular text field with your normal background and text effects enabled; the JVM timing tests cannot measure phone input latency or battery use.
+
 Other useful tasks:
 
 ```
@@ -125,7 +128,7 @@ The source is public so you do not have to take the privacy claims on trust. Her
 - Translate is optional and off by default. It uses Google's ML Kit, which runs the translation on the phone. As far as Google documents, ML Kit also reports performance and usage figures to Google. The About screen in the app says this in full.
 - The DaFont browser only opens dafont.com over HTTPS and only downloads from DaFont hosts.
 - Clipboard history is off by default for new installations. Turn it on in Extras to keep recent copies in memory, or turn it off to clear them. Pinned clips are encrypted with a key held in the Android Keystore before they are saved. Sensitive clips are skipped, and the clipboard list and Translate are hidden or disabled in password and other private fields.
-- Autocorrect and suggestions use a word list stored in `app/src/main/assets`, and nothing you type leaves the phone.
+- Autocorrect, suggestions and swipe use the original English vocabulary plus supplemental word and phrase frequencies bundled in `app/src/main/assets`. Optional personal learning is off by default, stores bounded encrypted word preferences (not raw text or swipe paths), excludes private fields, and is erased when reset or switched off. Nothing you type leaves the phone.
 
 If you find a claim here that the code does not support, please open an issue.
 
@@ -185,7 +188,7 @@ Bug reports, ideas and pull requests are welcome.
 
 Some rules that protect the people who use the app:
 
-- No analytics, tracking, advertising or crash reporting. Nothing typed on the keyboard may be stored, logged or sent anywhere.
+- No analytics, tracking, advertising or crash reporting. Do not store raw typing histories or swipe paths, log typed text, or send anything typed off the device. Optional personal learning must remain off by default, limited to encrypted word preferences and excluded from private fields.
 - New permissions need a strong reason, and the README and the About screen must be updated at the same time.
 - Keep user-facing text in plain American English.
 
@@ -202,6 +205,6 @@ Some parts keep their own licenses. The fonts and the word list are listed under
 Made by Sinnisterly (https://github.com/Sinnisterly).
 
 - The interface uses Bodoni Moda and Libre Franklin under the SIL Open Font License 1.1.
-- The word list is the SymSpell English frequency list (MIT license), built from Google Books Ngram data and SCOWL. Its license text is in `app/src/main/assets/licenses`.
+- The word and phrase lists are derived from SymSpell English frequency data (MIT license). The original list is retained; the supplemental datasets and their pinned source revision are documented in `app/src/main/assets/licenses/English-typing-data.txt` alongside the license.
 - Translation uses Google's ML Kit.
 - Fonts downloaded from DaFont keep their own licenses, and many are free for personal use only.

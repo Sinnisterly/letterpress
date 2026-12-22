@@ -67,12 +67,13 @@ class SwipeDecoderTest {
         var top1 = 0
         var top3 = 0
         val misses = ArrayList<String>()
+        val firstMisses = ArrayList<String>()
         for (w in common) {
             val result = decoder.decode(swipe(w, rng, 0.45f), keys, 1f)
-            if (result.firstOrNull() == w) top1++
+            if (result.firstOrNull() == w) top1++ else firstMisses.add("$w -> $result")
             if (w in result) top3++ else misses.add("$w -> $result")
         }
-        println("swipe: top1 $top1/${common.size}, top3 $top3/${common.size}; misses $misses")
+        println("swipe: top1 $top1/${common.size}, top3 $top3/${common.size}; first-choice misses $firstMisses; misses $misses")
         assertTrue("top-3 was only $top3/${common.size}: $misses", top3 >= common.size * 95 / 100)
         assertTrue("top-1 was only $top1/${common.size}", top1 >= common.size * 85 / 100)
     }

@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import com.alkeyboard.data.HapticLevel
 import com.alkeyboard.data.KeyboardSettings
 import com.alkeyboard.data.cleanWord
+import com.alkeyboard.ime.CorrectionMode
+import androidx.compose.material3.AlertDialog
 import kotlin.math.roundToInt
 
 @Composable
@@ -74,6 +76,14 @@ fun TypingTab(s: KeyboardSettings, vm: SettingsViewModel) {
                 checked = s.autocorrect,
                 onCheckedChange = { v -> vm.update { it.copy(autocorrect = v) } },
             )
+            if (s.autocorrect) {
+                Text("Correction strength", modifier = Modifier.padding(top = 12.dp), style = MaterialTheme.typography.labelLarge)
+                ChoiceRow(
+                    options = CorrectionMode.entries.map { it to it.label },
+                    selected = s.correctionMode,
+                    onSelect = { mode -> vm.update { it.copy(correctionMode = mode) } },
+                )
+            }
             ToggleRow(
                 title = "Suggestion bar",
                 help = "Shows three word choices above the keys. Tap one to use it.",
@@ -102,6 +112,35 @@ fun TypingTab(s: KeyboardSettings, vm: SettingsViewModel) {
                 checked = s.autoCapitalize,
                 onCheckedChange = { v -> vm.update { it.copy(autoCapitalize = v) } },
             )
+        }
+
+        Section("Personal learning", note = "Optional. Saves encrypted word preferences from your typing and choices on this phone only. No raw sentences or swipe paths are saved.") {
+            ToggleRow(
+                title = "Learn from typing",
+                help = "Learns frequently typed words, corrections you undo, and suggestions or swipe alternatives you choose. Private fields are excluded. Turning this off removes learned preferences.",
+                checked = s.learningEnabled,
+                onCheckedChange = { enabled ->
+                    vm.update { it.setLearning(enabled) }
+                    vm.saveNow()
+                },
+            )
+            if (s.learningEnabled) {
+                var confirm by remember { mutableStateOf(false) }
+                QuietButton("Reset learned words", { confirm = true })
+                if (confirm) AlertDialog(
+                    onDismissRequest = { confirm = false },
+                    title = { Text("Reset learned words?") },
+                    text = { Text("Learned preferences will be deleted. Your manually added words and other settings will stay.") },
+                    confirmButton = {
+                        LinkButton("Reset", {
+                            vm.update { it.clearLearning() }
+                            vm.saveNow()
+                            confirm = false
+                        })
+                    },
+                    dismissButton = { LinkButton("Cancel", { confirm = false }) },
+                )
+            }
         }
 
         MyWordsSection(s, vm)

@@ -70,6 +70,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.alkeyboard.data.DefaultLayout
+import com.alkeyboard.data.KeyMap
+import com.alkeyboard.ime.uniqueLetterPositions
 import com.alkeyboard.data.KeySpec
 import androidx.compose.ui.graphics.asAndroidBitmap
 import com.alkeyboard.data.EmojiTheme
@@ -105,12 +107,24 @@ private class KeyEnv(
     val onSwitch: (() -> Unit)?,
 )
 
-/** Where the letter keys are on screen, in window coordinates, so a swiped path can be matched to letters. */
+/** Key positions are indexed by stable layout IDs, not the characters a remap might replace. */
 private class SwipeGeometry {
+    private val positions = HashMap<String, Rect>()
+    var revision = 0L
+        private set
     var origin = Offset.Zero
-    val keys = HashMap<Char, Rect>()
+        set(value) {
+            if (field != value) revision++
+            field = value
+        }
 
-    fun keyAt(p: Offset): Char? = keys.entries.firstOrNull { it.value.contains(p) }?.key
+    fun update(id: String, bounds: Rect) {
+        if (positions.put(id, bounds) != bounds) revision++
+    }
+
+    fun letters(map: KeyMap): Map<Char, Rect> = uniqueLetterPositions(positions) { id ->
+        DefaultLayout.byId[id]?.let(map::resolve)?.primary
+    }
 }
 
 @Composable
@@ -130,8 +144,8 @@ fun KeyboardView(
     val style = remember(settings, fontFamily) { KeyboardStyle(settings, fontFamily) }
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    val geometry = remember { SwipeGeometry() }
-    val env = remember(controller, settings, style, view, scope, swipe, extras) {
+    val geometry = remember(state.layer) { SwipeGeometry() }
+    val env = remember(controller, settings, style, view, scope, swipe, extras, geometry) {
         KeyEnv(
             controller, settings, style,
             haptic = {
@@ -252,7 +266,7 @@ private fun LetterLayer(env: KeyEnv, shift: ShiftState, previewKey: String?) {
  */
 @Composable
 private fun SwipeLayer(env: KeyEnv, content: @Composable ColumnScope.() -> Unit) {
-    var trail by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    var trail by remember { mutableStateOf<List<Pt>>(emptyList()) }
     val outer = env.style.action.copy(alpha = 0.65f)
     val inner = env.style.input
     Column(
@@ -275,49 +289,67 @@ private fun SwipeLayer(env: KeyEnv, content: @Composable ColumnScope.() -> Unit)
     )
 }
 
-private fun Modifier.swipeGestures(env: KeyEnv, onTrail: (List<Offset>) -> Unit): Modifier = pointerInput(env) {
+private fun Modifier.swipeGestures(env: KeyEnv, onTrail: (List<Pt>) -> Unit): Modifier = pointerInput(env) {
     val enter = 18.dp.toPx()
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         val session = env.controller.editorSession
+        val geometryRevision = env.geometry.revision
         val origin = env.geometry.origin
-        val startKey = env.geometry.keyAt(down.position + origin) ?: return@awaitEachGesture
-        val path = ArrayList<Offset>()
-        path.add(down.position)
+        val boxes = env.geometry.letters(env.settings.keyMap)
+        fun keyAt(position: Offset): Char? = boxes.entries.firstOrNull { it.value.contains(position + origin) }?.key
+        val startKey = keyAt(down.position) ?: return@awaitEachGesture
+        val path = ArrayList<Pt>()
+        fun append(point: Offset, time: Long) {
+            if (path.size >= 256) {
+                val last = path.last()
+                val reduced = path.filterIndexed { index, _ -> index % 2 == 0 }
+                path.clear()
+                path.addAll(reduced)
+                if (path.last() != last) path.add(last)
+            }
+            path.add(Pt(point.x, point.y, time))
+        }
+        append(down.position, down.uptimeMillis)
         var swiping = false
-        while (true) {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            if (session != env.controller.editorSession) break
-            if (!change.pressed) {
+        try {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (session != env.controller.editorSession || geometryRevision != env.geometry.revision ||
+                    event.changes.any { it.id != down.id && it.pressed }) break
+                if (!change.pressed) {
+                    if (swiping) {
+                        change.consume()
+                        append(change.position, change.uptimeMillis)
+                        finishSwipe(env, path, origin, boxes)
+                    }
+                    break
+                }
+                append(change.position, change.uptimeMillis)
+                if (!swiping) {
+                    val moved = (change.position - down.position).getDistance()
+                    val left = keyAt(change.position) != startKey
+                    if (env.controller.state.value.preview != null) break
+                    if (moved > enter && left) swiping = true
+                }
                 if (swiping) {
                     change.consume()
-                    finishSwipe(env, path, origin)
+                    onTrail(path.toList())
                 }
-                break
             }
-            path.add(change.position)
-            if (!swiping) {
-                val moved = (change.position - down.position).getDistance()
-                val left = env.geometry.keyAt(change.position + origin) != startKey
-                if (moved > enter && left) swiping = true
-            }
-            if (swiping) {
-                change.consume()
-                onTrail(path.toList())
-            }
+        } finally {
+            onTrail(emptyList())
         }
-        onTrail(emptyList())
     }
 }
 
-private fun finishSwipe(env: KeyEnv, path: List<Offset>, origin: Offset) {
+private fun finishSwipe(env: KeyEnv, path: List<Pt>, origin: Offset, boxes: Map<Char, Rect>) {
     val typer = env.swipe ?: return
-    val boxes = env.geometry.keys
     if (boxes.isEmpty()) return
     val centers = boxes.mapValues { Pt(it.value.center.x, it.value.center.y) }
     val keyWidth = boxes.values.map { it.width }.sorted()[boxes.size / 2]
-    typer.finish(env.scope, path.map { Pt(it.x + origin.x, it.y + origin.y) }, centers, keyWidth)
+    typer.finish(env.scope, path.map { Pt(it.x + origin.x, it.y + origin.y, it.timeMillis) }, centers, keyWidth)
 }
 
 @Composable
@@ -571,8 +603,7 @@ private fun RowScope.LetterKey(
             .testTag("key-${spec.id}")
             .onSizeChanged { keyWidth = it.width }
             .onGloballyPositioned { c ->
-                val letter = spec.primary.singleOrNull()?.lowercaseChar()
-                if (letter != null && letter in 'a'..'z') env.geometry.keys[letter] = c.boundsInRoot()
+                env.geometry.update(spec.id, c.boundsInRoot())
             }
             .keyGestures(
                 onPress = {
@@ -585,12 +616,12 @@ private fun RowScope.LetterKey(
                 onRelease = { inside ->
                     holdJob[0]?.cancel()
                     if (session[0] == env.controller.editorSession) {
-                        if (inside) env.controller.endHold(spec.id, spec.primary) else env.controller.cancelHold()
+                        if (inside) env.controller.endHold(spec.id, spec.primary) else env.controller.cancelHold(spec.id)
                     }
                 },
                 onCancel = {
                     holdJob[0]?.cancel()
-                    env.controller.cancelHold()
+                    env.controller.cancelHold(spec.id)
                 },
             )
             .then(Modifier.keyChrome(env)),

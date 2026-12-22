@@ -1,0 +1,28 @@
+Letterpress English typing data
+
+Original words_en.txt: the existing SymSpell English word-frequency list, unchanged.
+
+words_en_extra.txt and bigrams_en.txt: derived from the MIT-licensed SymSpell
+repository, revision 91fe939e9c1259813ee817e95239629c5badf8ec:
+https://github.com/wolfgarbe/SymSpell/tree/91fe939e9c1259813ee817e95239629c5badf8ec/SymSpell
+
+Source files:
+frequency_dictionary_en_82_765.txt
+SHA-256 c604e1121e398ae7c7fbf777f11e0a0f2fa66eda932cb9fba1321466cf3acd7b
+frequency_bigramdictionary_en_243_342.txt
+SHA-256 fd892a160184101dd7ae807ac5a302d01fcea1c47304181a8ed7ed9c94545bcd
+
+Supplemental vocabulary: only positive-count lowercase English letter and
+apostrophe words up to 30 characters not already in the original list;
+a small list of contemporary and casual typing terms uses modest counts
+when not present in SymSpell. Original words and frequencies are not replaced.
+
+Bigrams: both words must be in the merged vocabulary. For common preceding
+words, keep up to 12 highest-frequency followers, with a small set of common
+messaging phrases (with modest estimates for missing pairs) to cover conversational context. These are general data,
+not recordings of personal typing.
+
+To regenerate, run tools/build_english_data.py with the folder containing
+the two source files. The script verifies both source digests.
+
+See SymSpell-wordlist-MIT.txt for the full license and copyright notice.

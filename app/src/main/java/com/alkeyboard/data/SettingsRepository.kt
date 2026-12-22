@@ -7,11 +7,15 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import com.alkeyboard.ime.CorrectionMode
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.map
@@ -32,12 +36,26 @@ class SettingsRepository(
             delay((1000L shl attempt.coerceAtMost(5).toInt()).coerceAtMost(30_000))
             true
         }
-    }.map { it.toSettings() }
+    }.map { it.toSettings() }.flowOn(Dispatchers.IO)
 
     suspend fun update(transform: (KeyboardSettings) -> KeyboardSettings) {
         store.edit { prefs ->
             val previous = prefs.toSettings()
             prefs.write(transform(previous), previous)
+        }
+    }
+
+    /** A word observation updates only the encrypted vocabulary, not every visual keyboard setting. */
+    suspend fun recordLearning(event: LearningEvent) {
+        store.edit { prefs ->
+            if (prefs[K.learningEnabled] != true || prefs[K.learningEpoch] != event.epoch) return@edit
+            val stored = prefs[K.learned]
+            val words = decodeLearned(stored, clipCipher)
+            if (stored != null && words.isEmpty()) throw IOException("Saved writing preferences are unavailable.")
+            val next = KeyboardSettings(learningEnabled = true, learningEpoch = event.epoch, learnedWords = words).learn(event).learnedWords
+            if (next != words) {
+                prefs[K.learned] = encodeLearned(next, clipCipher) ?: throw IOException("Could not encrypt writing preferences.")
+            }
         }
     }
 
@@ -60,6 +78,10 @@ class SettingsRepository(
         // A new key, so the strip defaults to on for installs that saved the old default of off.
         val suggestions = booleanPreferencesKey("suggestion_strip")
         val autocorrect = booleanPreferencesKey("autocorrect")
+        val correctionMode = stringPreferencesKey("correction_mode")
+        val learningEnabled = booleanPreferencesKey("learning_enabled")
+        val learningEpoch = longPreferencesKey("learning_epoch")
+        val learned = stringPreferencesKey("learned_words")
         val autoCapitalize = booleanPreferencesKey("auto_capitalize")
         val swipe = booleanPreferencesKey("swipe_typing")
         val keyMap = stringPreferencesKey("key_map")
@@ -135,6 +157,10 @@ class SettingsRepository(
             haptics = this[K.haptics] ?: d.haptics,
             suggestions = this[K.suggestions] ?: d.suggestions,
             autocorrect = this[K.autocorrect] ?: d.autocorrect,
+            correctionMode = this[K.correctionMode]?.let { n -> CorrectionMode.entries.firstOrNull { it.name == n } } ?: d.correctionMode,
+            learningEnabled = this[K.learningEnabled] ?: false,
+            learningEpoch = this[K.learningEpoch] ?: 0L,
+            learnedWords = if (this[K.learningEnabled] == true) decodeLearned(this[K.learned], clipCipher) else emptyMap(),
             autoCapitalize = this[K.autoCapitalize] ?: d.autoCapitalize,
             swipe = this[K.swipe] ?: d.swipe,
             keyMap = KeyMap.fromJson(this[K.keyMap]),
@@ -206,6 +232,20 @@ class SettingsRepository(
         this[K.haptics] = s.haptics
         this[K.suggestions] = s.suggestions
         this[K.autocorrect] = s.autocorrect
+        this[K.correctionMode] = s.correctionMode.name
+        this[K.learningEnabled] = s.learningEnabled
+        this[K.learningEpoch] = s.learningEpoch
+        if (!s.learningEnabled || s.learningEpoch != previous.learningEpoch) {
+            remove(K.learned)
+        } else if (s.learnedWords != previous.learnedWords) {
+            if (this[K.learned] != null && previous.learnedWords.isEmpty()) {
+                throw IOException("Saved writing preferences are unavailable.")
+            }
+            if (s.learnedWords.isEmpty()) remove(K.learned) else {
+                val sealed = encodeLearned(s.learnedWords, clipCipher) ?: throw IOException("Could not encrypt writing preferences.")
+                this[K.learned] = sealed
+            }
+        }
         this[K.autoCapitalize] = s.autoCapitalize
         this[K.swipe] = s.swipe
         this[K.keyMap] = s.keyMap.toJson()
@@ -287,5 +327,29 @@ internal fun decodeClips(stored: String?, cipher: ClipCipher): List<String> {
         (0 until arr.length()).map { arr.getString(it) }.take(KeyboardSettings.MAX_PINNED)
     } catch (_: org.json.JSONException) {
         emptyList()
+    }
+}
+
+
+internal fun encodeLearned(words: Map<String, Int>, cipher: ClipCipher): String? {
+    val json = org.json.JSONObject()
+    words.entries.take(MAX_LEARNED_WORDS).forEach { (word, count) -> json.put(word, count) }
+    return cipher.seal(json.toString())
+}
+
+/** Unlike older pinned clips, learned vocabulary has never had a plaintext storage format. */
+internal fun decodeLearned(stored: String?, cipher: ClipCipher): Map<String, Int> {
+    if (stored.isNullOrBlank()) return emptyMap()
+    val plain = cipher.open(stored) ?: return emptyMap()
+    return try {
+        val json = org.json.JSONObject(plain)
+        buildMap {
+            json.keys().asSequence().take(MAX_LEARNED_WORDS).forEach { word ->
+                val count = json.optInt(word)
+                if (cleanWord(word) == word && word.any(Char::isLetter) && count in 1..MAX_LEARNED_WEIGHT) put(word, count)
+            }
+        }
+    } catch (_: org.json.JSONException) {
+        emptyMap()
     }
 }
