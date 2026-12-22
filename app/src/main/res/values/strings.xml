@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">Letterpress</string>
     <string name="subtype_english">English (US)</string>
+    <string name="subtype_spanish">Español</string>
 </resources>

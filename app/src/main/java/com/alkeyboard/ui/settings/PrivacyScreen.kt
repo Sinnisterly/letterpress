@@ -29,10 +29,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 private val Points = listOf(
-    "What you type" to "Letterpress does not record, store or send anything you type. There are no accounts, ads or analytics.",
+    "What you type" to "Letterpress does not keep raw typing histories or send what you type off the phone. Optional personal learning saves encrypted word preferences only when enabled. There are no accounts, ads or analytics.",
     "What is saved" to "Your colors, sizes, key changes, background image, installed fonts and the words you add to My words are saved on this phone only. Uninstalling the app removes them.",
     "Network use" to "The app asks for internet access for two reasons: the DaFont browser, which loads dafont.com when you open it, and the language packs for Translate. The keyboard itself never sends what you type anywhere.",
-    "Writing help" to "Autocorrect, suggestions and swipe typing use bundled English word and phrase frequencies. Optional personal learning stores encrypted word preferences, not sentences or swipe paths, on this phone. It is off by default, excludes private fields, and can be reset or turned off to erase learned preferences. The writing helpers are off in password, email and web address fields. No word you type is sent anywhere.",
+    "Writing help" to "Autocorrect, suggestions and swipe typing use bundled English and Spanish word and phrase data. Optional personal learning stores encrypted word preferences separately for each typing language, not sentences or swipe paths, on this phone. It is off by default, excludes private fields, and can be reset or turned off to erase learned preferences. The writing helpers are off in password, email and web address fields. No word you type is sent anywhere.",
     "Translate" to "Translate is optional and starts off. The text you translate is processed on the phone. The first time you pick a language, Letterpress downloads that language pack (about 30 MB) through Google's ML Kit library. As far as Google documents, ML Kit also sends Google performance and usage information, such as how long a translation took, plus basic device and app details. Google says this does not include the text you translate. We included it anyway because translating in place, without opening another app, saves a lot of steps, and ML Kit is the practical way to do that offline. Letterpress only calls ML Kit when you open the Translate panel. You can remove a language pack from the same panel.",
     "Clipboard" to "Clipboard history starts off. If you turn it on, recent copies stay in memory until you turn it off or the keyboard stops. Only clips you choose to pin are saved on the phone, encrypted with a key kept in the Android Keystore. Clips marked sensitive and clipboard history in password or other private fields are skipped.",
     "Fonts" to "Fonts you download keep their own licenses. Many on DaFont are free for personal use only.",
@@ -46,9 +46,11 @@ fun PrivacyScreen(onClose: () -> Unit) {
     val license by remember {
         mutableStateOf(
             runCatching {
-                listOf("bodonimoda", "librefranklin").joinToString("\n\n") { name ->
-                    context.assets.open("licenses/$name-OFL.txt").bufferedReader().use { it.readText() }
-                }
+                listOf("bodonimoda-OFL.txt", "librefranklin-OFL.txt", "SymSpell-wordlist-MIT.txt",
+                    "English-typing-data.txt", "Spanish-typing-data.txt", "Spanish-frequency-CC-BY-SA-4.0.txt")
+                    .joinToString("\n\n") { name ->
+                        context.assets.open("licenses/$name").bufferedReader().use { it.readText() }
+                    }
             }.getOrDefault(""),
         )
     }
@@ -105,9 +107,9 @@ fun PrivacyScreen(onClose: () -> Unit) {
                 Text(title, Modifier.padding(top = 24.dp), style = MaterialTheme.typography.titleMedium, color = Palette.Paper)
                 Text(body, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyLarge, color = Palette.Mist)
             }
-            Text("Interface font", Modifier.padding(top = 24.dp), style = MaterialTheme.typography.titleMedium, color = Palette.Paper)
+            Text("Fonts and typing data", Modifier.padding(top = 24.dp), style = MaterialTheme.typography.titleMedium, color = Palette.Paper)
             Text(
-                "Bodoni Moda and Libre Franklin, used under the SIL Open Font License 1.1. The word list is the SymSpell English frequency list (MIT license), built from Google Books Ngram data and SCOWL.",
+                "Bodoni Moda and Libre Franklin use the SIL Open Font License 1.1. English word and phrase data comes from SymSpell (MIT). Spanish vocabulary is adapted from FrequencyWords by Hermit Dave, using OpenSubtitles 2018 (CC BY-SA 4.0). Spanish phrase rankings are a starter list.",
                 Modifier.padding(top = 6.dp),
                 style = MaterialTheme.typography.bodyLarge,
                 color = Palette.Mist,

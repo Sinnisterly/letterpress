@@ -1,6 +1,9 @@
 package com.alkeyboard
 
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.moveBy
+import androidx.compose.ui.geometry.Offset
+import com.alkeyboard.data.TypingLanguage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
@@ -98,6 +101,31 @@ class LongPressHoldTest {
         rule.mainClock.advanceTimeBy(50)
         assertEquals("3", ic.text)
         assertEquals(ShiftState.Once, controller.state.value.shift)
+    }
+
+    @Test
+    fun slidingAcrossTheTrayInsertsAnAccentInsteadOfTheDefault() {
+        show()
+        val key = rule.onNodeWithTag("key-e")
+        key.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(350)
+        rule.onNodeWithTag("hold-choice-1").assertExists()
+        val width = key.fetchSemanticsNode().boundsInRoot.width
+        key.performTouchInput { moveBy(Offset(width * 1.15f, 0f)); up() }
+        rule.mainClock.advanceTimeBy(50)
+        assertEquals("é", ic.text)
+        assertNull(controller.state.value.preview)
+    }
+
+    @Test
+    fun spanishPunctuationHasInvertedMarksOnHold() {
+        show(KeyboardSettings(haptics = false, typingLanguage = TypingLanguage.Spanish))
+        rule.onNodeWithTag("key-comma").performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(350)
+        assertEquals(KeyPreview("comma", "¿"), controller.state.value.preview)
+        rule.onNodeWithTag("key-comma").performTouchInput { up() }
+        rule.mainClock.advanceTimeBy(50)
+        assertEquals("¿", ic.text)
     }
 
     @Test

@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.alkeyboard.data.KeyboardSettings
+import com.alkeyboard.data.TypingLanguage
 import com.alkeyboard.ime.ClipboardHistory
 import com.alkeyboard.ime.EditorBridge
 import com.alkeyboard.ime.TranslateEngine
@@ -120,13 +121,20 @@ fun PreviewPane(
 ) {
     val editor = remember { PreviewEditor() }
     val context = LocalContext.current
-    LaunchedEffect(Unit) { WordEngines.start(context) }
-    val controller = remember { KeyboardController(editor, engine = { WordEngines.ready }) }
+    val typingLanguage by rememberUpdatedState(settings.typingLanguage)
+    val controller = remember { KeyboardController(editor, engine = { WordEngines.ready(typingLanguage) }) }
     val scope = rememberCoroutineScope()
     val suggestionsEnabled by rememberUpdatedState(settings.suggestions)
     val suggestionModel = remember { SuggestionModel(controller, scope) { suggestionsEnabled } }
     LaunchedEffect(settings.suggestions) { suggestionModel.refresh() }
-    val swipeTyper = remember { SwipeTyper(controller) { WordEngines.ready } }
+    val swipeTyper = remember { SwipeTyper(controller) { WordEngines.ready(typingLanguage) } }
+    LaunchedEffect(settings.typingLanguage) {
+        WordEngines.start(context, settings.typingLanguage)
+        swipeTyper.cancel()
+        controller.languageChanged()
+        suggestionModel.clear()
+        suggestionModel.refresh()
+    }
     val clipboard = remember { ClipboardHistory(context) }
     val historyEnabled by rememberUpdatedState(settings.clipboardHistory)
     val translate = remember { TranslateEngine() }
@@ -147,6 +155,7 @@ fun PreviewPane(
         controller.policy = TypingPolicy(
             autocorrect = settings.autocorrect,
             correctionMode = settings.correctionMode,
+            language = settings.typingLanguage,
             autoCapitalize = settings.autoCapitalize,
             doubleSpacePeriod = settings.doubleSpacePeriod,
         )
@@ -155,8 +164,9 @@ fun PreviewPane(
     val words by suggestionModel.items.collectAsState()
     var showKeys by remember { mutableStateOf(true) }
     var practicing by remember { mutableStateOf(false) }
-    var practiceIndex by remember { mutableIntStateOf(0) }
-    var practiceResult by remember { mutableStateOf<String?>(null) }
+    var practiceIndex by remember(settings.typingLanguage) { mutableIntStateOf(0) }
+    var practiceResult by remember(settings.typingLanguage) { mutableStateOf<String?>(null) }
+    val practicePhrases = if (settings.typingLanguage == TypingLanguage.Spanish) SpanishPracticePhrases else PracticePhrases
     fun resetPractice() {
         swipeTyper.cancel()
         editor.clear()
@@ -207,7 +217,7 @@ fun PreviewPane(
             )
         }
         if (practicing) {
-            val target = PracticePhrases[practiceIndex]
+            val target = practicePhrases[practiceIndex]
             Text("Try typing or swiping this phrase:", style = MaterialTheme.typography.labelLarge, color = Palette.Mist)
             Text(target, style = MaterialTheme.typography.bodyLarge, color = Palette.Paper)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -216,7 +226,7 @@ fun PreviewPane(
                     practiceResult = "${result.errors} word errors out of ${result.expectedWords} words"
                 })
                 LinkButton("Next phrase", {
-                    practiceIndex = (practiceIndex + 1) % PracticePhrases.size
+                    practiceIndex = (practiceIndex + 1) % practicePhrases.size
                     resetPractice()
                 })
             }
@@ -261,4 +271,15 @@ private val PracticePhrases = listOf(
     "Thank you for the help.",
     "I would love to try something different.",
     "The keyboard should feel fast and accurate.",
+)
+
+
+private val SpanishPracticePhrases = listOf(
+    "Buenos días, ¿cómo estás?",
+    "Muchas gracias por tu ayuda.",
+    "Hasta mañana, nos vemos.",
+    "Estoy bien, ¿y tú?",
+    "Me gusta escribir en español.",
+    "¿Dónde está mi teléfono?",
+    "Feliz cumpleaños, mi amigo.",
 )

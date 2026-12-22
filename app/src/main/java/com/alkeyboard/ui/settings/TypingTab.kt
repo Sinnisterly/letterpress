@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.alkeyboard.data.HapticLevel
 import com.alkeyboard.data.KeyboardSettings
+import com.alkeyboard.data.TypingLanguage
 import com.alkeyboard.data.cleanWord
 import com.alkeyboard.ime.CorrectionMode
 import androidx.compose.material3.AlertDialog
@@ -46,7 +47,7 @@ fun TypingTab(s: KeyboardSettings, vm: SettingsViewModel) {
             )
         }
 
-        Section("Hold to insert", note = "Press and hold a letter to insert the small character above it.", help = "Every letter has a small character above it. Press and hold the letter to type that one instead. For example, holding Q types 1.") {
+        Section("Hold to insert", note = "Hold a key and release for its default alternate, or slide to choose another.", help = "The small label shows the default hold character. Some keys offer a tray of additional characters and accents when held. Release without sliding to insert the default.") {
             SliderRow(
                 title = "Hold time",
                 help = "How long you press before the small character is typed. Shorter is faster. Longer avoids accidents.",
@@ -57,10 +58,21 @@ fun TypingTab(s: KeyboardSettings, vm: SettingsViewModel) {
             )
         }
 
+        Section("Typing language", note = "English and Spanish are bundled and work offline. Hold the emoji key to switch languages without leaving the keyboard.") {
+            ChoiceRow(
+                options = TypingLanguage.entries.map { it to it.label },
+                selected = s.typingLanguage,
+                onSelect = { language ->
+                    vm.update { it.withTypingLanguage(language) }
+                    vm.saveNow()
+                },
+            )
+        }
+
         Section(
             "Writing help",
             help = "Tools that fix and speed up your typing. Everything runs on your phone and nothing you type is sent anywhere.",
-            note = "Runs on this phone with a built-in English word list. Off in password, email and web address fields.",
+            note = "Runs on this phone using the selected language pack. Off in password, email and web address fields.",
         ) {
             ToggleRow(
                 title = "Swipe to type",

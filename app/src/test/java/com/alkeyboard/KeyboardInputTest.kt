@@ -12,6 +12,11 @@ import androidx.compose.ui.test.up
 import androidx.compose.ui.text.font.FontFamily
 import androidx.test.core.app.ApplicationProvider
 import com.alkeyboard.data.KeyboardSettings
+import com.alkeyboard.data.TypingLanguage
+import com.alkeyboard.ime.EditorPresentation
+import com.alkeyboard.ime.FieldLayout
+import com.alkeyboard.ime.TypingPolicy
+import androidx.compose.ui.test.onNodeWithText
 import com.alkeyboard.ime.InputConnectionEditor
 import com.alkeyboard.ime.KeyboardController
 import com.alkeyboard.ime.Layer
@@ -86,6 +91,53 @@ class KeyboardInputTest {
         rule.waitForIdle()
         assertEquals("qw", ic.text)
         assertEquals(listOf("q", "w"), ic.commits)
+    }
+
+    @Test
+    fun pinPadOnlyOffersDigitsBackspaceAndTheRequestedAction() {
+        controller.reset(Layer.Pad, EditorPresentation(FieldLayout.Pin, "Done"))
+        show()
+        tap("key-sym-1")
+        tap("key-sym-2")
+        tap("key-backspace")
+        tap("key-sym-0")
+        assertEquals("10", ic.text)
+        rule.onNodeWithTag("key-sym-.").assertDoesNotExist()
+        rule.onNodeWithTag("key-q").assertDoesNotExist()
+        rule.onNodeWithText("Done").assertExists()
+        controller.showLayer(Layer.Letters)
+        assertEquals(Layer.Pad, controller.state.value.layer)
+    }
+
+    @Test
+    fun spanishLayoutIncludesEnyeAsItsOwnKey() {
+        show(KeyboardSettings(haptics = false, typingLanguage = TypingLanguage.Spanish))
+        tap("key-ñ")
+        assertEquals("ñ", ic.text)
+    }
+
+    @Test
+    fun wordCapitalizationFollowsTheFieldRequest() {
+        controller.policy = TypingPolicy(capitalizeWords = true)
+        controller.reset()
+        show()
+        tap("key-a")
+        tap("key-b")
+        tap("key-space")
+        tap("key-c")
+        assertEquals("Ab C", ic.text)
+    }
+
+    @Test
+    fun emailFieldHasQuickAtDomainAndEnterAction() {
+        controller.reset(Layer.Letters, EditorPresentation(FieldLayout.Email, "Next"))
+        show()
+        tap("key-a")
+        tap("key-sym-@")
+        tap("key-b")
+        tap("key-domain")
+        assertEquals("a@b.com", ic.text)
+        rule.onNodeWithText("Next").assertExists()
     }
 
     @Test

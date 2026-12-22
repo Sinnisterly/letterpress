@@ -35,9 +35,11 @@ data class KeyboardSettings(
     val suggestions: Boolean = true,
     val autocorrect: Boolean = true,
     val correctionMode: CorrectionMode = CorrectionMode.Balanced,
+    val typingLanguage: TypingLanguage = TypingLanguage.English,
     val learningEnabled: Boolean = false,
     val learningEpoch: Long = 0,
     val learnedWords: Map<String, Int> = emptyMap(),
+    val learnedSpanishWords: Map<String, Int> = emptyMap(),
     val autoCapitalize: Boolean = true,
     val swipe: Boolean = true,
     val keyMap: KeyMap = KeyMap.Empty,
@@ -123,15 +125,24 @@ data class KeyboardSettings(
     )
 
     fun setLearning(enabled: Boolean): KeyboardSettings =
-        if (enabled == learningEnabled) this else copy(learningEnabled = enabled, learningEpoch = learningEpoch + 1, learnedWords = emptyMap())
+        if (enabled == learningEnabled) this else copy(learningEnabled = enabled, learningEpoch = learningEpoch + 1, learnedWords = emptyMap(), learnedSpanishWords = emptyMap())
 
-    fun clearLearning(): KeyboardSettings = copy(learningEpoch = learningEpoch + 1, learnedWords = emptyMap())
+    fun clearLearning(): KeyboardSettings = copy(learningEpoch = learningEpoch + 1, learnedWords = emptyMap(), learnedSpanishWords = emptyMap())
+
+    val activeLearnedWords: Map<String, Int> get() =
+        if (typingLanguage == TypingLanguage.Spanish) learnedSpanishWords else learnedWords
+
+    fun withTypingLanguage(language: TypingLanguage): KeyboardSettings =
+        if (language == typingLanguage) this else copy(
+            typingLanguage = language,
+            spaceLabel = if (spaceLabel == typingLanguage.label) language.label else spaceLabel,
+        )
 
     /** Store word counts only. The epoch prevents an old queued observation from undoing a reset. */
     fun learn(event: LearningEvent): KeyboardSettings {
-        if (!learningEnabled || event.epoch != learningEpoch || event.weight !in 1..3) return this
+        if (!learningEnabled || event.epoch != learningEpoch || event.language != typingLanguage || event.weight !in 1..3) return this
         val word = cleanWord(event.word)?.takeIf { it.any(Char::isLetter) }?.lowercase(Locale.ROOT) ?: return this
-        val next = LinkedHashMap(learnedWords)
+        val next = LinkedHashMap(activeLearnedWords)
         val old = next.remove(word) ?: 0
         if (old == MAX_LEARNED_WEIGHT) return this
         if (next.size >= MAX_LEARNED_WORDS) {
@@ -139,7 +150,7 @@ data class KeyboardSettings(
             if (leastUsed != null) next.remove(leastUsed)
         }
         next[word] = (old + event.weight).coerceAtMost(MAX_LEARNED_WEIGHT)
-        return copy(learnedWords = next)
+        return if (typingLanguage == TypingLanguage.Spanish) copy(learnedSpanishWords = next) else copy(learnedWords = next)
     }
 
     /** Adds [input] to My words, newest first. Text that is not a usable word, or a list that is full, changes nothing. */
@@ -192,7 +203,7 @@ data class KeyboardSettings(
 const val MAX_LEARNED_WORDS = 512
 const val MAX_LEARNED_WEIGHT = 32
 
-data class LearningEvent(val epoch: Long, val word: String, val weight: Int)
+data class LearningEvent(val epoch: Long, val word: String, val weight: Int, val language: TypingLanguage = TypingLanguage.English)
 
 /** A word that can go in My words: letters and apostrophes, 2 to 30 characters. Returns null for anything else. */
 fun cleanWord(input: String): String? = input.trim().takeIf { w ->

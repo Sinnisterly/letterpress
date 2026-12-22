@@ -6,4 +6,9 @@
         android:imeSubtypeLocale="en_US"
         android:imeSubtypeMode="keyboard"
         android:label="@string/subtype_english" />
+    <subtype
+        android:imeSubtypeLocale="es_ES"
+        android:languageTag="es"
+        android:imeSubtypeMode="keyboard"
+        android:label="@string/subtype_spanish" />
 </input-method>

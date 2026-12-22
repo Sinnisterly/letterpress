@@ -28,14 +28,16 @@ class SwipeDecoder(private val dictionary: WordDictionary) {
         val ends = nearKeys(path.last(), keys, keyWidth)
         if (starts.isEmpty() || ends.isEmpty()) return emptyList()
 
-        val coverageByKey = FloatArray(26) { Float.POSITIVE_INFINITY }
-        val centers = Array<Pt?>(26) { null }
-        for ((letter, center) in keys) if (letter in 'a'..'z') {
-            centers[letter - 'a'] = center
-            coverageByKey[letter - 'a'] = path.minOf { dist(center, it) } / keyWidth
+        val coverageByKey = FloatArray(27) { Float.POSITIVE_INFINITY }
+        val centers = Array<Pt?>(27) { null }
+        for ((letter, center) in keys) {
+            val index = keyIndex(letter)
+            if (index < 0) continue
+            centers[index] = center
+            coverageByKey[index] = path.minOf { dist(center, it) } / keyWidth
         }
-        val steps = Array(26) { first ->
-            FloatArray(26) { last ->
+        val steps = Array(27) { first ->
+            FloatArray(27) { last ->
                 val a = centers[first]
                 val b = centers[last]
                 if (a != null && b != null) dist(a, b) else Float.POSITIVE_INFINITY
@@ -64,8 +66,11 @@ class SwipeDecoder(private val dictionary: WordDictionary) {
         }
         // Explicit personal vocabulary is small and separate from the immutable bundled dictionary.
         for (word in extraWords.asSequence().distinct().take(1024)) {
-            if (word.length !in 2..30 || dictionary.contains(word) || word.first() !in starts || word.last() !in ends) continue
-            val endpointError = (dist(path.first(), keys.getValue(word.first())) + dist(path.last(), keys.getValue(word.last()))) / keyWidth
+            if (word.length !in 2..30 || dictionary.contains(word)) continue
+            val first = dictionary.language.swipeLetter(word.first())
+            val last = dictionary.language.swipeLetter(word.last())
+            if (first !in starts || last !in ends) continue
+            val endpointError = (dist(path.first(), keys.getValue(first)) + dist(path.last(), keys.getValue(last))) / keyWidth
             consider(word, ln(5_000_000.0), endpointError)
         }
         val shortlist = ArrayList<Scored>(SHORTLIST)
@@ -86,9 +91,9 @@ class SwipeDecoder(private val dictionary: WordDictionary) {
         val dwell = timedDwell(path, keys, keyWidth)
         val refined = shortlist.map { candidate ->
             val order = orderedError(candidate.stops, user, keyWidth)
-            val hesitation = candidate.word.toSet().sumOf { dwell[it] ?: 0.0 }
+            val hesitation = candidate.word.toSet().sumOf { dwell[dictionary.language.swipeLetter(it)] ?: 0.0 }
             val doubled = candidate.word.zipWithNext().filter { it.first == it.second }.map { it.first }.toSet()
-            val repeatEvidence = doubled.sumOf { ((dwell[it] ?: 0.0) - 0.12).coerceAtLeast(0.0) }
+            val repeatEvidence = doubled.sumOf { ((dwell[dictionary.language.swipeLetter(it)] ?: 0.0) - 0.12).coerceAtLeast(0.0) }
             val score = candidate.score + ORDER_WEIGHT * order - DWELL_WEIGHT * hesitation - REPEAT_WEIGHT * repeatEvidence
             candidate to score
         }
@@ -102,13 +107,20 @@ class SwipeDecoder(private val dictionary: WordDictionary) {
     private data class Coarse(val word: String, val score: Double, val prior: Double, val context: Double)
     private data class Scored(val word: String, val stops: List<Pt>, val score: Double, val context: Double)
 
+    private fun keyIndex(letter: Char): Int = when (letter) {
+        in 'a'..'z' -> letter - 'a'
+        'ñ' -> 26
+        else -> -1
+    }
+
     private fun nearKeys(p: Pt, keys: Map<Char, Pt>, keyWidth: Float): Set<Char> =
         keys.filter { dist(it.value, p) <= keyWidth * START_RADIUS }.keys
 
     private fun idealPath(word: String, keys: Map<Char, Pt>): List<Pt>? {
         val pts = ArrayList<Pt>(word.length)
         var last = ' '
-        for (c in word) {
+        for (raw in word) {
+            val c = dictionary.language.swipeLetter(raw)
             if (c == last || c == '\'') continue
             pts.add(keys[c] ?: return null)
             last = c
@@ -124,8 +136,8 @@ class SwipeDecoder(private val dictionary: WordDictionary) {
         var last = -1
         for (c in word) {
             if (c == '\'') continue
-            if (c !in 'a'..'z') return null
-            val letter = c - 'a'
+            val letter = keyIndex(dictionary.language.swipeLetter(c))
+            if (letter < 0) return null
             if (letter == last) continue
             val distance = coverageByKey[letter]
             if (distance > MAX_LETTER_MISS) return null

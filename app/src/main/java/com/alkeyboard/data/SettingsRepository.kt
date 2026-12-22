@@ -48,13 +48,19 @@ class SettingsRepository(
     /** A word observation updates only the encrypted vocabulary, not every visual keyboard setting. */
     suspend fun recordLearning(event: LearningEvent) {
         store.edit { prefs ->
-            if (prefs[K.learningEnabled] != true || prefs[K.learningEpoch] != event.epoch) return@edit
-            val stored = prefs[K.learned]
+            val language = TypingLanguage.fromTag(prefs[K.typingLanguage])
+            if (prefs[K.learningEnabled] != true || prefs[K.learningEpoch] != event.epoch || language != event.language) return@edit
+            val key = if (language == TypingLanguage.Spanish) K.learnedSpanish else K.learned
+            val stored = prefs[key]
             val words = decodeLearned(stored, clipCipher)
             if (stored != null && words.isEmpty()) throw IOException("Saved writing preferences are unavailable.")
-            val next = KeyboardSettings(learningEnabled = true, learningEpoch = event.epoch, learnedWords = words).learn(event).learnedWords
+            val next = KeyboardSettings(
+                typingLanguage = language, learningEnabled = true, learningEpoch = event.epoch,
+                learnedWords = if (language == TypingLanguage.English) words else emptyMap(),
+                learnedSpanishWords = if (language == TypingLanguage.Spanish) words else emptyMap(),
+            ).learn(event).activeLearnedWords
             if (next != words) {
-                prefs[K.learned] = encodeLearned(next, clipCipher) ?: throw IOException("Could not encrypt writing preferences.")
+                prefs[key] = encodeLearned(next, clipCipher) ?: throw IOException("Could not encrypt writing preferences.")
             }
         }
     }
@@ -79,9 +85,11 @@ class SettingsRepository(
         val suggestions = booleanPreferencesKey("suggestion_strip")
         val autocorrect = booleanPreferencesKey("autocorrect")
         val correctionMode = stringPreferencesKey("correction_mode")
+        val typingLanguage = stringPreferencesKey("typing_language")
         val learningEnabled = booleanPreferencesKey("learning_enabled")
         val learningEpoch = longPreferencesKey("learning_epoch")
         val learned = stringPreferencesKey("learned_words")
+        val learnedSpanish = stringPreferencesKey("learned_words_es")
         val autoCapitalize = booleanPreferencesKey("auto_capitalize")
         val swipe = booleanPreferencesKey("swipe_typing")
         val keyMap = stringPreferencesKey("key_map")
@@ -158,9 +166,11 @@ class SettingsRepository(
             suggestions = this[K.suggestions] ?: d.suggestions,
             autocorrect = this[K.autocorrect] ?: d.autocorrect,
             correctionMode = this[K.correctionMode]?.let { n -> CorrectionMode.entries.firstOrNull { it.name == n } } ?: d.correctionMode,
+            typingLanguage = TypingLanguage.fromTag(this[K.typingLanguage]),
             learningEnabled = this[K.learningEnabled] ?: false,
             learningEpoch = this[K.learningEpoch] ?: 0L,
             learnedWords = if (this[K.learningEnabled] == true) decodeLearned(this[K.learned], clipCipher) else emptyMap(),
+            learnedSpanishWords = if (this[K.learningEnabled] == true) decodeLearned(this[K.learnedSpanish], clipCipher) else emptyMap(),
             autoCapitalize = this[K.autoCapitalize] ?: d.autoCapitalize,
             swipe = this[K.swipe] ?: d.swipe,
             keyMap = KeyMap.fromJson(this[K.keyMap]),
@@ -233,18 +243,22 @@ class SettingsRepository(
         this[K.suggestions] = s.suggestions
         this[K.autocorrect] = s.autocorrect
         this[K.correctionMode] = s.correctionMode.name
+        this[K.typingLanguage] = s.typingLanguage.tag
         this[K.learningEnabled] = s.learningEnabled
         this[K.learningEpoch] = s.learningEpoch
         if (!s.learningEnabled || s.learningEpoch != previous.learningEpoch) {
             remove(K.learned)
-        } else if (s.learnedWords != previous.learnedWords) {
-            if (this[K.learned] != null && previous.learnedWords.isEmpty()) {
-                throw IOException("Saved writing preferences are unavailable.")
+            remove(K.learnedSpanish)
+        } else {
+            fun writeWords(key: Preferences.Key<String>, next: Map<String, Int>, old: Map<String, Int>) {
+                if (next == old) return
+                if (this[key] != null && old.isEmpty()) throw IOException("Saved writing preferences are unavailable.")
+                if (next.isEmpty()) remove(key) else {
+                    this[key] = encodeLearned(next, clipCipher) ?: throw IOException("Could not encrypt writing preferences.")
+                }
             }
-            if (s.learnedWords.isEmpty()) remove(K.learned) else {
-                val sealed = encodeLearned(s.learnedWords, clipCipher) ?: throw IOException("Could not encrypt writing preferences.")
-                this[K.learned] = sealed
-            }
+            writeWords(K.learned, s.learnedWords, previous.learnedWords)
+            writeWords(K.learnedSpanish, s.learnedSpanishWords, previous.learnedSpanishWords)
         }
         this[K.autoCapitalize] = s.autoCapitalize
         this[K.swipe] = s.swipe

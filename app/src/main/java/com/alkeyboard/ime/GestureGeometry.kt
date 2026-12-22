@@ -6,7 +6,7 @@ internal fun <T> uniqueLetterPositions(positions: Map<String, T>, primary: (Stri
     val ambiguous = HashSet<Char>()
     for ((id, position) in positions) {
         val letter = primary(id)?.singleOrNull()?.lowercaseChar() ?: continue
-        if (letter !in 'a'..'z' || letter in ambiguous) continue
+        if ((letter !in 'a'..'z' && letter != 'ñ') || letter in ambiguous) continue
         if (letter in unique) {
             ambiguous.add(letter)
             unique.remove(letter)

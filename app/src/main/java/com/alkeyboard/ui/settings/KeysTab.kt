@@ -32,6 +32,7 @@ import com.alkeyboard.data.DefaultLayout
 import com.alkeyboard.data.KeyMap
 import com.alkeyboard.data.KeyOverride
 import com.alkeyboard.data.KeySpec
+import com.alkeyboard.data.TypingLanguage
 import com.alkeyboard.data.KeyboardSettings
 import java.util.Locale
 
@@ -43,20 +44,23 @@ fun KeysTab(s: KeyboardSettings, vm: SettingsViewModel) {
     Column {
         Section(
             "Customize keys",
-            help = "Change what any key types. Tap a key, then set its main character and the one you get by holding it.",
-            note = "Tap a key to change its main character, or the one you get by holding it.",
+            help = "Change what any key types. Tap a key, then set its main character and its hold characters.",
+            note = "Tap a key to change its main character, or its hold characters.",
         ) {
             Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                DefaultLayout.rows.forEachIndexed { index, row ->
+                val rows = if (s.typingLanguage == TypingLanguage.Spanish) DefaultLayout.spanishRows else DefaultLayout.rows
+                rows.forEachIndexed { index, row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (index == 1) Spacer(Modifier.weight(0.5f))
+                        if (index == 1 && row.size == 9) Spacer(Modifier.weight(0.5f))
                         row.forEach { spec -> KeyTile(map.resolve(spec), !map.isDefault(spec.id)) { editing = spec } }
-                        if (index == 1) Spacer(Modifier.weight(0.5f))
+                        if (index == 1 && row.size == 9) Spacer(Modifier.weight(0.5f))
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Spacer(Modifier.weight(3f))
-                    listOf(DefaultLayout.comma, DefaultLayout.period).forEach { spec ->
+                    val punctuation = if (s.typingLanguage == TypingLanguage.Spanish)
+                        listOf(DefaultLayout.spanishComma, DefaultLayout.spanishPeriod) else listOf(DefaultLayout.comma, DefaultLayout.period)
+                    punctuation.forEach { spec ->
                         KeyTile(map.resolve(spec), !map.isDefault(spec.id)) { editing = spec }
                     }
                     Spacer(Modifier.weight(5f))
@@ -80,7 +84,7 @@ fun KeysTab(s: KeyboardSettings, vm: SettingsViewModel) {
             current = map.resolve(spec),
             onDismiss = { editing = null },
             onSave = { override ->
-                vm.update { it.copy(keyMap = it.keyMap.with(spec.id, override)) }
+                vm.update { it.copy(keyMap = it.keyMap.with(spec.id, override, spec)) }
                 editing = null
             },
         )
@@ -96,14 +100,14 @@ private fun RowScope.KeyTile(spec: KeySpec, changed: Boolean, onClick: () -> Uni
             .height(56.dp)
             .background(Palette.Plate, shape)
             .semantics {
-                contentDescription = "Key ${spec.primary}, hold ${spec.secondary ?: "nothing"}" + if (changed) ", changed" else ""
+                contentDescription = "Key ${spec.primary}, hold ${spec.holdChoices.joinToString(", ").ifEmpty { "nothing" }}" + if (changed) ", changed" else ""
             }
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                spec.secondary.orEmpty().ifEmpty { " " },
+                spec.holdChoices.firstOrNull().orEmpty().ifEmpty { " " },
                 style = MaterialTheme.typography.labelMedium,
                 color = Palette.Mist,
                 maxLines = 1,
@@ -125,14 +129,16 @@ private fun KeyEditDialog(
     onDismiss: () -> Unit,
     onSave: (KeyOverride) -> Unit,
 ) {
-    val hasHold = spec.id != DefaultLayout.comma.id && spec.id != DefaultLayout.period.id
     var main by remember { mutableStateOf(current.primary) }
     var hold by remember { mutableStateOf(current.secondary.orEmpty()) }
+    var alternatives by remember { mutableStateOf(current.alternates.joinToString(" ")) }
+    val choices = alternatives.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val choicesOk = choices.size <= KeyMap.MAX_HOLD_CHOICES - 1 && choices.all(KeyMap::isValidKeyText)
     val mainOk = KeyMap.isValidKeyText(main)
     val holdOk = hold.isEmpty() || KeyMap.isValidKeyText(hold)
     val defaultText = buildString {
         append(spec.primary.uppercase(Locale.ROOT))
-        if (hasHold && spec.secondary != null) append(" and ${spec.secondary}")
+        if (spec.secondary != null) append(" and ${spec.secondary}")
     }
 
     AlertDialog(
@@ -149,19 +155,25 @@ private fun KeyEditDialog(
                     onValue = { main = it.take(8) },
                     error = if (mainOk) null else "Enter exactly one character",
                 )
-                if (hasHold) {
-                    UnderlineField(
-                        label = "Hold character",
-                        value = hold,
-                        onValue = { hold = it.take(8) },
-                        error = if (holdOk) null else "Enter one character, or leave empty for none",
-                    )
-                }
+                UnderlineField(
+                    label = "Default hold character",
+                    value = hold,
+                    onValue = { hold = it.take(8) },
+                    error = if (holdOk) null else "Enter one character, or leave empty for none",
+                )
+                UnderlineField(
+                    label = "Additional hold choices",
+                    value = alternatives,
+                    onValue = { alternatives = it.take(64) },
+                    error = if (choicesOk) null else "Use up to seven single characters, separated by spaces",
+                )
+                Text("Hold and slide to choose. Release without sliding for the first choice.",
+                    color = Palette.Mist, style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = {
             LinkButton("Save", onClick = {
-                if (mainOk && holdOk) onSave(KeyOverride(primary = main, secondary = if (hasHold) hold else null))
+                if (mainOk && holdOk && choicesOk) onSave(KeyOverride(primary = main, secondary = hold, alternates = choices))
             })
         },
         dismissButton = {

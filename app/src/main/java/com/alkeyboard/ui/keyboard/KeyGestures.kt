@@ -27,11 +27,15 @@ fun Modifier.keyGestures(
     onRelease: (inside: Boolean) -> Unit = {},
     onCancel: () -> Unit = {},
     onDragX: ((Float) -> Unit)? = null,
+    onMove: ((Offset, Offset) -> Unit)? = null,
+    onReleaseAt: ((Offset, Offset, Boolean) -> Unit)? = null,
 ): Modifier {
     val press by rememberUpdatedState(onPress)
     val release by rememberUpdatedState(onRelease)
     val cancel by rememberUpdatedState(onCancel)
     val drag by rememberUpdatedState(onDragX)
+    val move by rememberUpdatedState(onMove)
+    val releaseAt by rememberUpdatedState(onReleaseAt)
     return pointerInput(Unit) {
         val slop = 12.dp.toPx()
         awaitEachGesture {
@@ -47,9 +51,12 @@ fun Modifier.keyGestures(
                     if (!change.pressed) {
                         change.consume()
                         released = true
-                        release(isInside(change, size, slop))
+                        val inside = isInside(change, size, slop)
+                        val positional = releaseAt
+                        if (positional != null) positional(change.position, down.position, inside) else release(inside)
                         return@awaitEachGesture
                     }
+                    move?.invoke(change.position, down.position)
                     drag?.let { d ->
                         val dx = change.positionChange().x
                         if (dx != 0f) d(dx)

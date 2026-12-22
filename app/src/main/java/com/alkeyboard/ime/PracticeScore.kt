@@ -6,7 +6,7 @@ internal data class PracticeScore(val expectedWords: Int, val errors: Int)
 
 /** Word edit distance tolerates a missing or extra word without shifting every following word. */
 internal fun practiceScore(target: String, typed: String): PracticeScore {
-    fun words(text: String): List<String> = text.lowercase(Locale.ROOT).split(Regex("[^a-z']+")).filter { it.isNotEmpty() }
+    fun words(text: String): List<String> = text.lowercase(Locale.ROOT).split(Regex("[^\\p{L}']+")).filter { it.isNotEmpty() }
     val expected = words(target)
     val actual = words(typed)
     var previous = IntArray(actual.size + 1) { it }
