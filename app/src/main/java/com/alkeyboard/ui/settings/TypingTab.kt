@@ -27,37 +27,6 @@ import kotlin.math.roundToInt
 @Composable
 fun TypingTab(s: KeyboardSettings, vm: SettingsViewModel) {
     Column {
-        Section("Size and position", help = "Make the keyboard taller or shorter, and lift it off the bottom edge of the screen.") {
-            SliderRow(
-                title = "Keyboard height",
-                help = "Taller keys are easier to hit. Shorter keys leave more of the screen visible.",
-                valueText = "${(s.heightScale * 100).roundToInt()}%",
-                value = s.heightScale,
-                onValueChange = { v -> vm.update { it.copy(heightScale = v) } },
-                range = KeyboardSettings.MIN_HEIGHT_SCALE..KeyboardSettings.MAX_HEIGHT_SCALE,
-            )
-            SliderRow(
-                title = "Space above the gesture bar",
-                help = "Extra gap under the keys, so your thumb does not touch the Android gesture bar by accident.",
-                valueText = "${s.bottomPaddingDp} dp",
-                value = s.bottomPaddingDp.toFloat(),
-                onValueChange = { v -> vm.update { it.copy(bottomPaddingDp = v.roundToInt()) } },
-                range = 0f..KeyboardSettings.MAX_BOTTOM_PADDING_DP.toFloat(),
-                steps = KeyboardSettings.MAX_BOTTOM_PADDING_DP / 2 - 1,
-            )
-        }
-
-        Section("Hold to insert", note = "Hold a key and release for its default alternate, or slide to choose another.", help = "The small label shows the default hold character. Some keys offer a tray of additional characters and accents when held. Release without sliding to insert the default.") {
-            SliderRow(
-                title = "Hold time",
-                help = "How long you press before the small character is typed. Shorter is faster. Longer avoids accidents.",
-                valueText = "${s.holdDelayMs} ms",
-                value = s.holdDelayMs.toFloat(),
-                onValueChange = { v -> vm.update { it.copy(holdDelayMs = (v / 10f).roundToInt() * 10) } },
-                range = KeyboardSettings.MIN_HOLD_MS.toFloat()..KeyboardSettings.MAX_HOLD_MS.toFloat(),
-            )
-        }
-
         Section("Typing language", note = "English and Spanish are bundled and work offline. Hold the emoji key to switch languages without leaving the keyboard.") {
             ChoiceRow(
                 options = TypingLanguage.entries.map { it to it.label },
@@ -222,4 +191,39 @@ private fun MyWordsSection(s: KeyboardSettings, vm: SettingsViewModel) {
             }
         }
     }
+}
+
+@Composable
+internal fun KeyLayoutSizing(s: KeyboardSettings, vm: SettingsViewModel) {
+    Section("Size and position", help = "Make the keyboard taller or shorter, and lift it off the bottom edge of the screen.") {
+        SliderRow(
+            title = "Keyboard height",
+            help = "Taller keys are easier to hit. Shorter keys leave more of the screen visible.",
+            valueText = "${(s.heightScale * 100).roundToInt()}%",
+            value = s.heightScale,
+            onValueChange = { v -> vm.update { it.copy(heightScale = v) } },
+            range = KeyboardSettings.MIN_HEIGHT_SCALE..KeyboardSettings.MAX_HEIGHT_SCALE,
+        )
+        SliderRow(
+            title = "Space above the gesture bar",
+            help = "Extra gap under the keys, so your thumb does not touch the Android gesture bar by accident.",
+            valueText = "${s.bottomPaddingDp} dp",
+            value = s.bottomPaddingDp.toFloat(),
+            onValueChange = { v -> vm.update { it.copy(bottomPaddingDp = v.roundToInt()) } },
+            range = 0f..KeyboardSettings.MAX_BOTTOM_PADDING_DP.toFloat(),
+            steps = KeyboardSettings.MAX_BOTTOM_PADDING_DP / 2 - 1,
+        )
+    }
+
+    Section("Hold to insert", note = "Hold a key and release for its default alternate, or slide to choose another.", help = "The small label shows the default hold character. Some keys offer a tray of additional characters and accents when held. Release without sliding to insert the default.") {
+        SliderRow(
+            title = "Hold time",
+            help = "How long you press before the small character is typed. Shorter is faster. Longer avoids accidents.",
+            valueText = "${s.holdDelayMs} ms",
+            value = s.holdDelayMs.toFloat(),
+            onValueChange = { v -> vm.update { it.copy(holdDelayMs = (v / 10f).roundToInt() * 10) } },
+            range = KeyboardSettings.MIN_HOLD_MS.toFloat()..KeyboardSettings.MAX_HOLD_MS.toFloat(),
+        )
+    }
+
 }

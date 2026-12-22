@@ -24,7 +24,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.AlertDialog
+import com.alkeyboard.ui.fonts.filteredFonts
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -49,8 +55,14 @@ fun FontsTab(
     onImport: () -> Unit,
 ) {
     val installed by vm.installedFonts.collectAsState()
+    var search by rememberSaveable { mutableStateOf("") }
+    var descending by rememberSaveable { mutableStateOf(false) }
+    var delete by remember { mutableStateOf<String?>(null) }
+    val filtered = remember(installed, search, descending) { filteredFonts(installed, search, descending) }
     Column {
         Section("Font", note = "Applies to the letters and the small hold characters.", help = "Choose the letter style for your keys. Add more by browsing DaFont or importing a .ttf or .otf file from your phone.") {
+            UnderlineField("Search installed fonts", search, { search = it.take(80) })
+            LinkButton(if (descending) "Sort: Z to A" else "Sort: A to Z", { descending = !descending })
             LazyRow(
                 Modifier.fillMaxWidth().padding(top = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -60,17 +72,18 @@ fun FontsTab(
                         vm.update { it.copy(fontFile = null) }
                     }, onDelete = null)
                 }
-                items(installed, key = { it }) { name ->
-                    val family = remember(name) { vm.fonts.family(name) }
+                items(filtered, key = { it }) { name ->
+                    val family = remember(name, s.fontRevision) { vm.fonts.family(name, s.fontRevision) }
                     FontTile(
                         label = FontStore.displayName(name),
                         family = family,
                         selected = s.fontFile == name,
                         onSelect = { vm.update { it.copy(fontFile = name) } },
-                        onDelete = { vm.deleteFont(name) },
+                        onDelete = { delete = name },
                     )
                 }
             }
+            if (filtered.isEmpty() && installed.isNotEmpty()) Text("No matching fonts", color = Palette.Mist)
             if (installed.isEmpty()) {
                 Text(
                     "No fonts added yet. Browse DaFont or import one from your phone.",
@@ -101,6 +114,7 @@ fun FontsTab(
             )
         }
 
+        SmallTextOptions(s, vm)
         Spacer(Modifier.height(36.dp))
         Disclosure(
             title = "Text effects",
@@ -108,6 +122,13 @@ fun FontsTab(
             summary = if (s.textEffect == TextEffect.Off) "None" else s.textEffect.label,
             modifier = Modifier.padding(horizontal = 20.dp),
         ) { TextEffects(s, vm) }
+    }
+    delete?.let { name ->
+        AlertDialog(onDismissRequest = { delete = null }, containerColor = Palette.Plate,
+            title = { Text("Delete ${FontStore.displayName(name)}?", color = Palette.Paper) },
+            text = { Text("If this is the active font, the keyboard returns to the system font. Saved profiles keep their own copy.", color = Palette.Mist) },
+            confirmButton = { LinkButton("Delete", { vm.deleteFont(name); delete = null }) },
+            dismissButton = { LinkButton("Cancel", { delete = null }) })
     }
 }
 
@@ -121,11 +142,12 @@ private fun FontTile(
     reserveDeleteRow: Boolean = true,
 ) {
     val shape = RoundedCornerShape(4.dp)
-    Column(Modifier.width(112.dp)) {
+    val size = LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
+    Column(Modifier.width((112 * size).dp)) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(84.dp)
+                .heightIn(min = (84 * size).dp)
                 .background(Palette.Plate, shape)
                 .border(if (selected) 2.dp else 1.dp, if (selected) Palette.Brass else Palette.Rule, shape)
                 .semantics { this.selected = selected; contentDescription = "Font $label" }
@@ -133,8 +155,8 @@ private fun FontTile(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                "Aa",
-                style = TextStyle(fontFamily = family, fontSize = 36.sp, color = Palette.Paper, textAlign = TextAlign.Center),
+                "Aa 123\nHello!",
+                style = TextStyle(fontFamily = family, fontSize = 21.sp, color = Palette.Paper, textAlign = TextAlign.Center),
             )
         }
         Text(

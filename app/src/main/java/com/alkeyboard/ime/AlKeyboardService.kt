@@ -72,6 +72,7 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
     private val translate = TranslateEngine()
     private var privateField = false
     private var inputViewActive = false
+    private val wallpaperVisible = MutableStateFlow(false)
 
     /** True when the focused field is ordinary prose: not a password, email, address or number field. */
     private val proseField = MutableStateFlow(false)
@@ -162,11 +163,13 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
     @Composable
     private fun KeyboardRoot() {
         val current by displaySettings.collectAsState()
-        val family = remember(current.fontFile) { fonts.family(current.fontFile) }
+        val family = remember(current.fontFile, current.fontRevision) { fonts.family(current.fontFile, current.fontRevision) }
         val width = resources.displayMetrics.widthPixels
         val background by produceState<ImageBitmap?>(null, current.backgroundFile) {
             value = current.backgroundFile?.let { backgrounds.load(it, width) }
         }
+        val media = remember(current.backgroundFile) { backgrounds.media(current.backgroundFile) }
+        val animationVisible by wallpaperVisible.collectAsState()
         val words by suggestionModel.items.collectAsState()
         val prose by proseField.collectAsState()
         KeyboardView(
@@ -178,6 +181,8 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
             suggestionIsCurrent = suggestionModel::canSelect,
             swipe = if (current.swipe && prose) swipeTyper else null,
             extras = extras,
+            backgroundMedia = media,
+            backgroundVisible = animationVisible,
         )
     }
 
@@ -239,6 +244,7 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         inputViewActive = true
+        wallpaperVisible.value = true
         editorInfo = info
         privateField = isPrivateField(info)
         proseField.value = isProseField(info) && !privateField &&
@@ -274,6 +280,7 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
 
     private fun endEditorSession() {
         inputViewActive = false
+        wallpaperVisible.value = false
         proseField.value = false
         swipeTyper.cancel()
         suggestionModel.clear()

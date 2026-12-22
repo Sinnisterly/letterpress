@@ -90,67 +90,6 @@ fun ExtrasTab(s: KeyboardSettings, vm: SettingsViewModel) {
             )
         }
 
-        Section("Layout", help = "Rearrange the keyboard to suit how you hold your phone.") {
-            ToggleRow("Number row", s.numberRow, { v -> vm.update { it.copy(numberRow = v) } }, description = "Digits above the letters.", help = "Adds a row of digits above the letters.")
-            TitleLine(
-                "One-handed mode",
-                "Shrinks the keyboard and moves it to one side, so your thumb can reach every key. Choose Left or Right.",
-                MaterialTheme.typography.bodyLarge,
-                Palette.Paper,
-                Modifier.padding(top = 16.dp),
-            )
-            ChoiceRow(
-                options = OneHanded.entries.map { it to it.label },
-                selected = s.oneHanded,
-                onSelect = { v -> vm.update { it.copy(oneHanded = v) } },
-            )
-            if (s.oneHanded != OneHanded.Off) {
-                SliderRow(
-                    "One-handed width",
-                    "${(s.oneHandWidth * 100).roundToInt()}%",
-                    s.oneHandWidth,
-                    { v -> vm.update { it.copy(oneHandWidth = v) } },
-                    0.6f..0.95f,
-                    help = "How narrow the keyboard gets in one-handed mode.",
-                )
-            }
-            UnderlineField(
-                label = "Language name above Space",
-                value = s.spaceLabel,
-                onValue = { v -> vm.update { it.copy(spaceLabel = v.take(KeyboardSettings.MAX_SPACE_LABEL)) } },
-            )
-        }
-
-        Section(
-            "Small text",
-            note = "The small characters on the keys.",
-            help = "Controls the size of the small text. Hold characters are the little symbols above each letter. The language name sits above Space.",
-        ) {
-            SliderRow(
-                "Hold characters", "${(s.subTextScale * 100).roundToInt()}%", s.subTextScale,
-                { v -> vm.update { it.copy(subTextScale = v) } }, KeyboardSettings.MIN_SUB_TEXT..KeyboardSettings.MAX_SUB_TEXT,
-                help = "Size of the little symbols above each letter.",
-            )
-            SliderRow(
-                "Language name on Space", "${(s.spaceLabelScale * 100).roundToInt()}%", s.spaceLabelScale,
-                { v -> vm.update { it.copy(spaceLabelScale = v) } }, KeyboardSettings.MIN_SUB_TEXT..KeyboardSettings.MAX_SUB_TEXT,
-                help = "Size of the language name above Space. Clear the Language name box above to hide it.",
-            )
-        }
-
-        Section("Key shape", note = "Applies when key backgrounds are on, in the Look tab.", help = "Change how rounded the key backgrounds are and how dark they look.") {
-            SliderRow(
-                "Corner radius", "${s.keyRadiusDp.roundToInt()} dp", s.keyRadiusDp,
-                { v -> vm.update { it.copy(keyRadiusDp = v) } }, 0f..20f, enabled = s.showKeyBackgrounds,
-                help = "Larger numbers give rounder keys. Needs Key backgrounds on in the Look tab.",
-            )
-            SliderRow(
-                "Plate darkness", "${(s.keyFillAlpha * 100).roundToInt()}%", s.keyFillAlpha,
-                { v -> vm.update { it.copy(keyFillAlpha = v) } }, 0f..0.6f, enabled = s.showKeyBackgrounds,
-                help = "How dark the box behind each key is. Needs Key backgrounds on in the Look tab.",
-            )
-        }
-
         Section("Emoji panel", note = "Auto picks light or dark tabs from your background picture.", help = "Chooses light or dark colors for the emoji panel. Auto picks whichever reads better on your picture.") {
             ChoiceRow(
                 options = EmojiTheme.entries.map { it to it.label },
@@ -159,4 +98,77 @@ fun ExtrasTab(s: KeyboardSettings, vm: SettingsViewModel) {
             )
         }
     }
+}
+
+@Composable
+internal fun KeyLayoutOptions(s: KeyboardSettings, vm: SettingsViewModel) {
+    Section("Layout", help = "Rearrange the keyboard to suit how you hold your phone.") {
+        ToggleRow("Number row", s.numberRow, { v -> vm.update { it.copy(numberRow = v) } }, description = "Digits above the letters.", help = "Adds a row of digits above the letters.")
+        TitleLine(
+            "One-handed mode",
+            "Shrinks the keyboard and moves it to one side, so your thumb can reach every key. Choose Left or Right.",
+            MaterialTheme.typography.bodyLarge,
+            Palette.Paper,
+            Modifier.padding(top = 16.dp),
+        )
+        ChoiceRow(
+            options = OneHanded.entries.map { it to it.label },
+            selected = s.oneHanded,
+            onSelect = { v -> vm.update { it.copy(oneHanded = v) } },
+        )
+        if (s.oneHanded != OneHanded.Off) {
+            SliderRow(
+                "One-handed width",
+                "${(s.oneHandWidth * 100).roundToInt()}%",
+                s.oneHandWidth,
+                { v -> vm.update { it.copy(oneHandWidth = v) } },
+                0.6f..0.95f,
+                help = "How narrow the keyboard gets in one-handed mode.",
+            )
+        }
+        UnderlineField(
+            label = "Language name above Space",
+            value = s.spaceLabel,
+            onValue = { v -> vm.update { it.copy(spaceLabel = v.take(KeyboardSettings.MAX_SPACE_LABEL)) } },
+        )
+    }
+
+}
+
+@Composable
+internal fun SmallTextOptions(s: KeyboardSettings, vm: SettingsViewModel) {
+    Section(
+        "Small text",
+        note = "The small characters on the keys.",
+        help = "Controls the size of the small text. Hold characters are the little symbols above each letter. The language name sits above Space.",
+    ) {
+        SliderRow(
+            "Hold characters", "${(s.subTextScale * 100).roundToInt()}%", s.subTextScale,
+            { v -> vm.update { it.copy(subTextScale = v) } }, KeyboardSettings.MIN_SUB_TEXT..KeyboardSettings.MAX_SUB_TEXT,
+            help = "Size of the little symbols above each letter.",
+        )
+        SliderRow(
+            "Language name on Space", "${(s.spaceLabelScale * 100).roundToInt()}%", s.spaceLabelScale,
+            { v -> vm.update { it.copy(spaceLabelScale = v) } }, KeyboardSettings.MIN_SUB_TEXT..KeyboardSettings.MAX_SUB_TEXT,
+            help = "Size of the language name above Space. Clear the Language name box above to hide it.",
+        )
+    }
+
+}
+
+@Composable
+internal fun KeyShapeOptions(s: KeyboardSettings, vm: SettingsViewModel) {
+    Section("Key shape", note = "Applies when key backgrounds are on, under Appearance.", help = "Change how rounded the key backgrounds are and how dark they look.") {
+        SliderRow(
+            "Corner radius", "${s.keyRadiusDp.roundToInt()} dp", s.keyRadiusDp,
+            { v -> vm.update { it.copy(keyRadiusDp = v) } }, 0f..20f, enabled = s.showKeyBackgrounds,
+            help = "Larger numbers give rounder keys. Needs Key backgrounds on under Appearance.",
+        )
+        SliderRow(
+            "Plate darkness", "${(s.keyFillAlpha * 100).roundToInt()}%", s.keyFillAlpha,
+            { v -> vm.update { it.copy(keyFillAlpha = v) } }, 0f..0.6f, enabled = s.showKeyBackgrounds,
+            help = "How dark the box behind each key is. Needs Key backgrounds on under Appearance.",
+        )
+    }
+
 }

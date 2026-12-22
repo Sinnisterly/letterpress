@@ -15,10 +15,13 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.lifecycleScope
@@ -57,13 +60,27 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppRoot(vm: SettingsViewModel) {
     val context = LocalContext.current
+    val screenState = rememberSaveableStateHolder()
     var screen by rememberSaveable { mutableStateOf(Screen.Main) }
     var cropUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var recrop by rememberSaveable { mutableStateOf(false) }
     val settings by vm.settings.collectAsState()
     val downloading by vm.downloading.collectAsState()
+    val pendingFont by vm.pendingFont.collectAsState()
+    var exportId by rememberSaveable { mutableStateOf<String?>(null) }
+    val saveProfile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        val id = exportId; exportId = null
+        if (id != null && uri != null) vm.exportProfile(id) { context.contentResolver.openOutputStream(uri) }
+    }
+    val loadProfile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importProfile { context.contentResolver.openInputStream(uri) }
+    }
 
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) cropUri = uri
+        if (uri != null) { recrop = false; cropUri = uri }
+    }
+    val pickAnimation = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) { recrop = false; cropUri = uri }
     }
     val pickFont = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -74,17 +91,20 @@ private fun AppRoot(vm: SettingsViewModel) {
 
     val crop = cropUri
     when {
-        crop != null -> {
-            BackHandler { cropUri = null }
-            val aspect = (context.resources.displayMetrics.widthPixels / context.resources.displayMetrics.density) /
-                (settings ?: KeyboardSettings()).keyboardHeightDp()
+        crop != null || recrop -> {
+            BackHandler { cropUri = null; recrop = false }
+            val windowWidth = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
+            val widthDp = with(androidx.compose.ui.platform.LocalDensity.current) { windowWidth.toDp().value }.coerceAtLeast(160f)
+            val aspect = widthDp / (settings ?: KeyboardSettings()).keyboardHeightDp()
             CropScreen(
                 uri = crop,
+                store = vm.backgrounds,
+                previous = if (recrop) vm.backgrounds.recropMedia(settings?.backgroundFile) else null,
                 aspect = aspect,
-                onCancel = { cropUri = null },
-                onDone = { bitmap ->
-                    vm.setBackground(bitmap)
-                    cropUri = null
+                onCancel = { cropUri = null; recrop = false },
+                onDone = { bitmap, source, crop, animated ->
+                    vm.setBackground(bitmap, source, crop, animated)
+                    cropUri = null; recrop = false
                 },
             )
         }
@@ -97,13 +117,24 @@ private fun AppRoot(vm: SettingsViewModel) {
 
         screen == Screen.Privacy -> PrivacyScreen(onClose = { screen = Screen.Main })
 
-        else -> SettingsScreen(
+        else -> screenState.SaveableStateProvider("studio") { SettingsScreen(
             vm = vm,
             onPickImage = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             onBrowseFonts = { screen = Screen.Browser },
             onImportFont = { pickFont.launch(FontMimeTypes) },
             onPrivacy = { screen = Screen.Privacy },
-        )
+            onRecrop = { recrop = true },
+            onPickAnimation = { pickAnimation.launch(arrayOf("image/gif", "image/webp")) },
+            onExportProfile = { id -> exportId = id; saveProfile.launch("Letterpress-theme.zip") },
+            onImportProfile = { loadProfile.launch(arrayOf("application/zip", "application/octet-stream")) },
+        ) }
+    }
+    pendingFont?.let { pending ->
+        AlertDialog(onDismissRequest = { vm.resolveFontImport(false) }, containerColor = Palette.Plate,
+            title = { Text("Replace installed fonts?", color = Palette.Paper) },
+            text = { Text("Already installed: ${pending.conflicts.joinToString(", ", limit = 5)}. Replace these fonts with the newly validated files?", color = Palette.Mist) },
+            confirmButton = { LinkButton("Replace", { vm.resolveFontImport(true) }) },
+            dismissButton = { LinkButton("Cancel", { vm.resolveFontImport(false) }) })
     }
 }
 

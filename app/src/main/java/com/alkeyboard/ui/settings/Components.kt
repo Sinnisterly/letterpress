@@ -135,7 +135,9 @@ fun Section(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-        Spacer(Modifier.height(36.dp))
+        Spacer(Modifier.height(18.dp))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.Rule))
+        Spacer(Modifier.height(14.dp))
         TitleLine(title, help, MaterialTheme.typography.titleLarge, Palette.Paper)
         if (note != null) {
             Spacer(Modifier.height(6.dp))

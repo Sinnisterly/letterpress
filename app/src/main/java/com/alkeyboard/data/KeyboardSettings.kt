@@ -98,6 +98,11 @@ data class KeyboardSettings(
     val soundVolume: Float = 0.5f,
     val hapticLevel: HapticLevel = HapticLevel.System,
     val emojiTheme: EmojiTheme = EmojiTheme.Auto,
+    val adaptiveContrast: Boolean = false,
+    val pressedFeedback: Boolean = true,
+    val animateBackground: Boolean = true,
+    val activeProfile: String? = null,
+    val fontRevision: Long = 0,
 ) {
     /** True when any background effect is active, so the cheap path can skip building a color filter. */
     val hasColorEffects: Boolean
@@ -121,6 +126,7 @@ data class KeyboardSettings(
     fun resetToDefaults() = KeyboardSettings(
         pinnedClips = pinnedClips,
         myWords = myWords,
+        fontRevision = fontRevision,
         learningEpoch = if (learningEnabled) learningEpoch + 1 else learningEpoch,
     )
 

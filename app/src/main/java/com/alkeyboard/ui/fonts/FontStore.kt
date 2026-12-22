@@ -38,7 +38,9 @@ private fun platformCanLoadFont(file: File): Boolean = try {
 /** Keeps installed fonts in [dir] (normally filesDir/fonts) and turns them into Compose font families. */
 class FontStore(private val dir: File, private val canLoadFont: (File) -> Boolean = ::platformCanLoadFont) {
 
-    private val cache = HashMap<String, FontFamily>()
+    private val cache = object : LinkedHashMap<String, FontFamily>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, FontFamily>?): Boolean = size > 64
+    }
 
     /** Installed font file names, sorted by display name. */
     fun list(): List<String> =
@@ -49,21 +51,21 @@ class FontStore(private val dir: File, private val canLoadFont: (File) -> Boolea
      * Nothing else is ever written, and entry paths are ignored so an archive cannot escape [dir].
      */
     @Synchronized
-    fun install(fileName: String, input: InputStream): InstallResult {
+    fun install(fileName: String, input: InputStream, replaceExisting: Boolean = true): InstallResult {
         val lower = fileName.lowercase()
         return when {
-            lower.endsWith(".zip") -> installZip(input)
-            isFontName(lower) -> installSingle(fileName, input)
+            lower.endsWith(".zip") -> installZip(input, replaceExisting)
+            isFontName(lower) -> installSingle(fileName, input, replaceExisting)
             else -> InstallResult(emptyList(), 1)
         }
     }
 
-    private fun installSingle(fileName: String, input: InputStream): InstallResult {
-        val saved = saveFont(dir, fileName, input)
+    private fun installSingle(fileName: String, input: InputStream, replaceExisting: Boolean): InstallResult {
+        val saved = saveFont(dir, fileName, input, replaceExisting)
         return if (saved != null) InstallResult(listOf(saved), 0) else InstallResult(emptyList(), 1)
     }
 
-    private fun installZip(input: InputStream): InstallResult {
+    private fun installZip(input: InputStream, replaceExisting: Boolean): InstallResult {
         val staged = linkedSetOf<String>()
         var rejected = 0
         dir.mkdirs()
@@ -90,7 +92,7 @@ class FontStore(private val dir: File, private val canLoadFont: (File) -> Boolea
             }
             val installed = ArrayList<String>()
             for (name in staged) {
-                if (moveIntoPlace(File(staging, name), File(dir, name))) installed += name else rejected++
+                if (moveIntoPlace(File(staging, name), File(dir, name), replaceExisting)) installed += name else rejected++
             }
             return InstallResult(installed, rejected)
         } catch (_: IOException) {
@@ -127,9 +129,9 @@ class FontStore(private val dir: File, private val canLoadFont: (File) -> Boolea
     }
 
     /** Reads a capped file, validates its table directory and replaces the old font atomically. */
-    private fun saveFont(targetDir: File, rawName: String, input: InputStream): String? {
+    private fun saveFont(targetDir: File, rawName: String, input: InputStream, replaceExisting: Boolean = true): String? {
         val name = sanitize(rawName)
-        if (!isFontName(name)) return null
+        if (!isFontName(name) || (!replaceExisting && File(targetDir, name).exists())) return null
         targetDir.mkdirs()
         val tmp = try { File.createTempFile("font-", ".part", targetDir) } catch (_: IOException) { return null }
         try {
@@ -141,7 +143,7 @@ class FontStore(private val dir: File, private val canLoadFont: (File) -> Boolea
                 copyCapped(input, out, MAX_FONT_BYTES - read)
             }
             if (!validFontTables(tmp) || !canLoadFont(tmp)) return null
-            return if (moveIntoPlace(tmp, File(targetDir, name))) name else null
+            return if (moveIntoPlace(tmp, File(targetDir, name), replaceExisting)) name else null
         } catch (e: ArchiveLimitException) {
             throw e
         } catch (_: IOException) {
@@ -151,7 +153,8 @@ class FontStore(private val dir: File, private val canLoadFont: (File) -> Boolea
         }
     }
 
-    private fun moveIntoPlace(source: File, target: File): Boolean = try {
+    private fun moveIntoPlace(source: File, target: File, replaceExisting: Boolean = true): Boolean = try {
+        if (!replaceExisting && target.exists()) throw IOException("Font already installed")
         Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         true
     } catch (_: IOException) {
@@ -209,26 +212,31 @@ class FontStore(private val dir: File, private val canLoadFont: (File) -> Boolea
         }
     }
 
+    @Synchronized
     fun delete(fileName: String): Boolean {
         val file = fileFor(fileName) ?: return false
-        return file.delete()
+        val removed = file.delete()
+        if (removed) cache.keys.removeAll { it.startsWith("$fileName:") }
+        return removed
     }
 
     /**
      * The font family for an installed file, or the system default when [fileName] is null,
      * missing or damaged. A bad font file must never break the keyboard.
      */
-    fun family(fileName: String?): FontFamily {
+    @Synchronized
+    fun family(fileName: String?, revision: Long = 0): FontFamily {
         if (fileName == null) return FontFamily.Default
         val file = fileFor(fileName) ?: return FontFamily.Default
         // The timestamp is part of the key so a font reinstalled by the settings app reloads in the keyboard.
-        val key = "$fileName:${file.lastModified()}"
+        val key = "$fileName:${file.lastModified()}:${file.length()}:$revision"
         cache[key]?.let { return it }
         val family = try {
             if (!file.isFile || !fileHasHeader(file)) FontFamily.Default else FontFamily(Typeface.createFromFile(file))
         } catch (_: Exception) {
             FontFamily.Default
         }
+        cache.keys.removeAll { it.startsWith("$fileName:") }
         cache[key] = family
         return family
     }
@@ -244,6 +252,8 @@ class FontStore(private val dir: File, private val canLoadFont: (File) -> Boolea
         }
         return n
     }
+
+    fun installedFile(fileName: String?): File? = fileName?.let(::fileFor)?.takeIf(File::isFile)
 
     private fun fileFor(fileName: String): File? {
         if (fileName.contains('/') || fileName.contains('\\') || !isFontName(fileName)) return null
@@ -285,4 +295,10 @@ class FontStore(private val dir: File, private val canLoadFont: (File) -> Boolea
         fun displayName(fileName: String): String =
             fileName.substringBeforeLast('.').replace('_', ' ').replace('-', ' ')
     }
+}
+
+internal fun filteredFonts(names: List<String>, query: String, descending: Boolean): List<String> {
+    val sorted = names.filter { FontStore.displayName(it).contains(query.trim(), ignoreCase = true) }
+        .sortedBy { FontStore.displayName(it).lowercase(java.util.Locale.ROOT) }
+    return if (descending) sorted.reversed() else sorted
 }

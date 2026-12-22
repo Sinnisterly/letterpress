@@ -34,14 +34,16 @@ import kotlin.math.sin
 
 /** Resolved sizes and colors for drawing keys. Built once per settings change. */
 @Immutable
-class KeyboardStyle(val settings: KeyboardSettings, val fontFamily: FontFamily) {
-    val input = Color(settings.inputColor)
-    val action = Color(settings.actionColor)
-    val rowHeight: Dp = (BASE_ROW_DP * settings.heightScale).dp
-    val primarySize: TextUnit = (BASE_PRIMARY_SP * settings.fontScale).sp
-    val secondarySize: TextUnit = (BASE_SECONDARY_SP * settings.fontScale * settings.subTextScale).sp
-    val spaceLabelSize: TextUnit = (BASE_SECONDARY_SP * settings.fontScale * settings.spaceLabelScale).sp
-    val actionLabelSize: TextUnit = (BASE_ACTION_SP * settings.fontScale).sp
+class KeyboardStyle(
+    val settings: KeyboardSettings, val fontFamily: FontFamily,
+    heightScale: Float = settings.heightScale, labelScale: Float = 1f,
+    val input: Color = Color(settings.inputColor), val action: Color = Color(settings.actionColor),
+) {
+    val rowHeight: Dp = (BASE_ROW_DP * heightScale).dp
+    val primarySize: TextUnit = (BASE_PRIMARY_SP * settings.fontScale * labelScale).sp
+    val secondarySize: TextUnit = (BASE_SECONDARY_SP * settings.fontScale * settings.subTextScale * labelScale).sp
+    val spaceLabelSize: TextUnit = (BASE_SECONDARY_SP * settings.fontScale * settings.spaceLabelScale * labelScale).sp
+    val actionLabelSize: TextUnit = (BASE_ACTION_SP * settings.fontScale * labelScale).sp
 
     companion object {
         const val BASE_ROW_DP = 56f
@@ -117,7 +119,8 @@ fun KeyLabel(
         fontWeight = weight,
         textAlign = TextAlign.Center,
     )
-    val shadow = fxShadow(s, color, density.density)
+    val shadow = fxShadow(s, color, density.density) ?: if (s.adaptiveContrast && s.textEffect == TextEffect.Off)
+        Shadow(if (color.luminance() > .5f) Color.Black else Color.White, Offset.Zero, 2f * density.density) else null
     val layers = fxLayers(s, color)
     if (layers.isEmpty() && s.textEffect != TextEffect.Glow) {
         androidx.compose.material3.Text(text, modifier, style = base.copy(shadow = shadow), maxLines = 1, softWrap = false)

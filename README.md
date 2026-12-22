@@ -63,16 +63,22 @@ adb install -r app-debug.apk
 
 ## Make it yours
 
-Pick any picture from your phone, then drag and zoom it inside a frame the shape of the keyboard. Dimming, blur, vignette, grain, tint and pixelate all update the live preview as you move the sliders.
+The Studio home shows your current theme and a live, collapsible keyboard preview. Open Appearance, Fonts, Key layout, Typing or Extras to edit the settings. Each editor has a section reset, and the practice keyboard is still available.
+
+Choose an image, GIF or animated WebP from your phone, then drag or zoom it inside a frame the shape of the keyboard. Recrop the locally retained source without selecting it again. Dimming, blur, vignette, grain, tint and pixelate update the preview; adaptive contrast and pressed-key feedback are optional.
+
+Animated images are limited to 8 MB, 1280 pixels per side and one megapixel. The first frame is retained as a still fallback. Playback stops when the keyboard is hidden, battery saver is on, animation is disabled, or blur/pixelation is active. Animation runs independently of typing and must still be checked on real devices for smoothness and battery impact.
 
 <table>
   <tr>
     <td align="center"><img src="screenshots/background-crop.jpg" width="250" alt="The crop screen with a frame the shape of the keyboard"><br>Crop a background to the keyboard</td>
-    <td align="center"><img src="screenshots/extras.jpg" width="250" alt="The Extras tab with toggles for Translate, select all, copy, cut and paste"><br>Switch the toolbar buttons on or off</td>
+    <td align="center"><img src="screenshots/extras.jpg" width="250" alt="The older Extras screen with toggles for Translate, select all, copy, cut and paste"><br>Switch the toolbar buttons on or off</td>
   </tr>
 </table>
 
-Letter and key colors take a hex value, a preset or the color wheel. Fonts come from a `.ttf` or `.otf` file, or from DaFont through the browser built into the app. The tool bar above the suggestions can show icons, words or both, and you can fold it into the suggestion row if you want the space back.
+Letter and key colors take a hex value, a preset or the color wheel. Fonts come from a `.ttf` or `.otf` file, or from DaFont through the browser built into the app. The tool bar above the suggestions can show icons, words or both, and you can fold it into the suggestion row if you want the space back. Narrow toolbars expose remaining actions in the overflow menu.
+
+Save named theme profiles and export or import local `.zip` backups containing appearance and key mappings, the selected font and wallpaper source. These backups do not contain clipboard history, pinned clips, personal words, learned word preferences or translation settings. Importing a backup does not apply it until selected. Font replacement requires confirmation, and the font library supports searching and sorting.
 
 ## Build it yourself
 

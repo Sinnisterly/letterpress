@@ -4,6 +4,11 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -23,6 +28,7 @@ import androidx.compose.ui.unit.dp
  */
 @Composable
 fun Modifier.keyGestures(
+    pressedFeedback: Boolean = true,
     onPress: () -> Unit = {},
     onRelease: (inside: Boolean) -> Unit = {},
     onCancel: () -> Unit = {},
@@ -36,13 +42,19 @@ fun Modifier.keyGestures(
     val drag by rememberUpdatedState(onDragX)
     val move by rememberUpdatedState(onMove)
     val releaseAt by rememberUpdatedState(onReleaseAt)
-    return pointerInput(Unit) {
+    val pressed = remember { mutableStateOf(false) }
+    val withFeedback = if (pressedFeedback) drawWithContent {
+        drawContent()
+        if (pressed.value) drawRoundRect(Color.White.copy(alpha = .20f), cornerRadius = CornerRadius(6.dp.toPx()))
+    } else this
+    return withFeedback.pointerInput(Unit) {
         val slop = 12.dp.toPx()
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             down.consume()
             var released = false
             try {
+                pressed.value = true
                 press()
                 while (true) {
                     val event = awaitPointerEvent()
@@ -64,6 +76,7 @@ fun Modifier.keyGestures(
                     change.consume()
                 }
             } finally {
+                pressed.value = false
                 if (!released) cancel()
             }
         }

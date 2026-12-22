@@ -20,7 +20,8 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -50,14 +51,14 @@ class SettingsPersistenceTest {
     }
 
     @After
-    fun tearDown() = scope.cancel()
+    fun tearDown() = runBlocking { scope.coroutineContext[Job]?.cancelAndJoin(); Unit }
 
     private fun newRepo(): SettingsRepository =
         SettingsRepository(PreferenceDataStoreFactory.create(scope = scope, produceFile = { file }), cipher)
 
     /** Closes the store and opens the same file again, like the keyboard service starting after the app wrote settings. */
-    private fun reopen(): SettingsRepository {
-        scope.cancel()
+    private suspend fun reopen(): SettingsRepository {
+        scope.coroutineContext[Job]?.cancelAndJoin()
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         return newRepo().also { repo = it }
     }
@@ -187,4 +188,15 @@ class SettingsPersistenceTest {
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithTextCount(text: String): Int =
         onAllNodes(androidx.compose.ui.test.hasText(text)).fetchSemanticsNodes().size
+    @Test
+    fun appearanceAndFontRevisionSettingsPersist() = runBlocking {
+        repo.update { it.copy(adaptiveContrast = true, pressedFeedback = false, animateBackground = false, activeProfile = "Night", fontRevision = 42L) }
+        val reloaded = reopen().settings.first()
+        assertEquals(true, reloaded.adaptiveContrast)
+        assertEquals(false, reloaded.pressedFeedback)
+        assertEquals(false, reloaded.animateBackground)
+        assertEquals("Night", reloaded.activeProfile)
+        assertEquals(42L, reloaded.fontRevision)
+    }
+
 }
