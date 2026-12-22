@@ -84,8 +84,8 @@ Save named theme profiles and export or import local `.zip` backups containing a
 
 You need:
 
-- JDK 17 or newer. The one bundled with Android Studio works.
-- The Android SDK, with the platform the build asks for (API 37). Android Studio offers to install what is missing, and Gradle names anything it cannot find.
+- JDK 21 (the version used by CI).
+- The Android SDK, platform 37.1 and Build Tools 36.0.0. Android Studio offers to install what is missing, and Gradle names anything it cannot find.
 - No other tools. The Gradle wrapper downloads Gradle itself.
 
 Clone the repository, then from its folder:
@@ -106,22 +106,13 @@ Other useful tasks:
 ./gradlew :app:assembleRelease
 ```
 
-The release build uses R8 to shrink and obfuscate the code, and it only builds for arm64 phones, which keeps the APK near 21 MB (ML Kit's translation library ships native code for every architecture and is most of the size).
+The release build uses R8 to shrink and obfuscate the code, and targets arm64 phones. Its size depends mostly on the bundled ML Kit native libraries. Release tasks require signing credentials rather than silently producing an unsigned build. Debug builds don't need a release key.
 
-### Signing a release build
+### Signing and releasing
 
-A release build is only installable once it is signed. Create your own key and point the build at it. Make a file named `keystore.properties` in the repository root:
+The version is defined in `version.properties`. Keep the existing key that signed v1.0.0 if you want an in-place update. Set an ignored `keystore.properties` or the four release signing environment variables.
 
-```
-storeFile=release.jks
-storePassword=your-store-password
-keyAlias=your-key-alias
-keyPassword=your-key-password
-```
-
-Both `keystore.properties` and any `.jks` file are in `.gitignore`. Never commit them. If the file is missing, the release build still compiles but produces an unsigned APK.
-
-To install a release build next to a debug build for testing, add `-PidSuffix=.test`.
+See the [release guide](docs/release.md) for Windows/Linux commands, signer and package verification, SHA-256 checksums, signed APKs, Android App Bundles and optional manual GitHub Actions builds. For a separate R8 smoke test, a release build can use `-PidSuffix=.r8check` with a test key, but must never be distributed as the real app. The [Play Console checklist](docs/play-store.md) and [device validation checklist](docs/device-validation.md) cover the remaining release steps.
 
 ## How to check what Letterpress does
 
@@ -132,13 +123,13 @@ The source is public so you do not have to take the privacy claims on trust. Her
 - Raw typing history, translation text and search queries are not logged, stored or sent by Letterpress. My words and opt-in encrypted writing preferences remain on the phone.
 - The dependency list is in `gradle/libs.versions.toml`. Apart from ML Kit (next point), there is no analytics, advertising or crash reporting library.
 - Translate is optional and off by default. It uses Google's ML Kit, which runs the translation on the phone. Source language detection is bundled and runs on the phone. Uncertain detections require manual selection. Google documents diagnostic data, including device and app details, performance, and configured or detected languages, but not the input or translation output. See [ML Kit privacy](https://developers.google.com/ml-kit/terms) and [data disclosures](https://developers.google.com/ml-kit/android-data-disclosure).
-- The DaFont browser only opens dafont.com over HTTPS and only downloads from DaFont hosts.
+- DaFont browser navigation is restricted to HTTPS DaFont hosts and the font downloader validates its destination. The website itself may load external resources and use cookies.
 - Clipboard history is off by default for new installations. Turn it on in Extras to keep recent copies in memory for 15 minutes, one hour (default), or 24 hours. Search locally, clear recent copies, or confirm removal of saved pins. Turning history off clears recent copies. Pinned clips are encrypted with a key held in the Android Keystore before they are saved. Sensitive clips are skipped, and the clipboard list and Translate are hidden or disabled in password and other private fields.
 - Autocorrect, suggestions and swipe use bundled English and Spanish word and phrase data in `app/src/main/assets`. Optional personal learning is off by default, stores bounded encrypted word preferences separately per language (not raw text or swipe paths), excludes private fields, and is erased when reset or switched off. Nothing you type leaves the phone.
 
 If you find a claim here that the code does not support, please open an issue.
 
-The About screen in the app lists the same facts, with links to this repository and to the license texts.
+See the [Letterpress privacy policy](docs/privacy.md). The About screen in the app also describes these practices, with links to this repository and the license texts. Translation is powered by [Google Translate](https://translate.google.com/) through its on-device library. See [Google’s translation attribution guidance](https://cloud.google.com/translate/attribution) and [badge provenance](docs/google-translate-attribution.md).
 
 <p align="center"><img src="screenshots/about.jpg" width="260" alt="The About screen showing credits, the Transparency section and the Support section"></p>
 
@@ -150,7 +141,7 @@ Android shows the same message for every keyboard you add, because any keyboard 
 
 ### What is the difference between a signed and an unsigned APK?
 
-Android will not install an APK that has no signature. A plain release build, which is what `./gradlew :app:assembleRelease` makes without a key, is named `app-release-unsigned.apk` and your phone will refuse it.
+Android will not install an APK that has no signature. The release build now refuses to run without signing credentials. An unsigned APK cannot be installed.
 
 A signature is also how Android decides whether an update comes from the same place as the app you already have. An update signed with a different key is rejected, so nobody else can push a replacement over your install. If you install a copy you signed yourself and later want the one from the Releases page, uninstall first, and note that doing so clears your settings.
 
