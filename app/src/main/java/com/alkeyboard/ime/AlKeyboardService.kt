@@ -5,6 +5,8 @@ import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodSubtype
+import com.alkeyboard.data.TypingLanguage
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -79,12 +81,12 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
             connection = { currentInputConnection.takeIf { inputViewActive } },
             enterAction = { effectiveEnterAction(editorInfo) },
         ),
-        engine = { WordEngines.ready },
+        engine = { WordEngines.ready(if (::settings.isInitialized) settings.value.typingLanguage else TypingLanguage.English) },
     )
     private val suggestionModel = SuggestionModel(controller, scope) {
         inputViewActive && settings.value.suggestions && proseField.value
     }
-    private val swipeTyper = SwipeTyper(controller) { WordEngines.ready }
+    private val swipeTyper = SwipeTyper(controller) { WordEngines.ready(settings.value.typingLanguage) }
 
     override fun onCreate() {
         super.onCreate()
@@ -96,7 +98,7 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
         backgrounds = BackgroundStore(filesDir)
         repo = settingsRepository()
         settings = repo.settings.stateIn(scope, SharingStarted.Eagerly, KeyboardSettings())
-        displaySettings = settings.map { it.copy(learnedWords = emptyMap()) }
+        displaySettings = settings.map { it.copy(learnedWords = emptyMap(), learnedSpanishWords = emptyMap()) }
             .stateIn(scope, SharingStarted.Eagerly, KeyboardSettings())
         WordEngines.start(this)
         clipboard.enabled = { settings.value.clipboardHistory }
@@ -119,10 +121,19 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
             }
         }
         scope.launch {
+            var previousLanguage = TypingLanguage.English
             settings.collect {
                 WordEngines.myWords = it.myWords
+                WordEngines.start(this@AlKeyboardService, it.typingLanguage)
+                val changedLanguage = it.typingLanguage != previousLanguage
+                if (changedLanguage) {
+                    swipeTyper.cancel()
+                    WordEngines.clearLookupCaches()
+                    previousLanguage = it.typingLanguage
+                }
                 if (!it.clipboardHistory) clipboard.clear()
                 updatePolicy()
+                if (changedLanguage) controller.languageChanged()
                 suggestionModel.refresh()
             }
         }
@@ -160,7 +171,7 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
         val prose by proseField.collectAsState()
         KeyboardView(
             controller = controller,
-            settings = current,
+            settings = if (prose) current else current.copy(suggestions = false),
             fontFamily = family,
             background = background,
             suggestions = words,
@@ -200,6 +211,23 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
     /** The keyboard is a full-width panel. Fullscreen "extract" mode would hide the app's own field. */
     override fun onEvaluateFullscreenMode(): Boolean = false
 
+    @Suppress("DEPRECATION")
+    override fun onCurrentInputMethodSubtypeChanged(newSubtype: InputMethodSubtype?) {
+        super.onCurrentInputMethodSubtypeChanged(newSubtype)
+        if (!::repo.isInitialized || newSubtype == null) return
+        val tag = newSubtype.languageTag.ifBlank { newSubtype.locale.replace('_', '-') }
+        val language = TypingLanguage.fromTag(tag.substringBefore('-'))
+        scope.launch {
+            try {
+                repo.update { it.withTypingLanguage(language) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                android.widget.Toast.makeText(this@AlKeyboardService, "Could not change typing language.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         super.onStartInput(info, restarting)
         endEditorSession()
@@ -217,7 +245,8 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
             ((info?.inputType ?: 0) and EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS == 0)
         clipboard.capture()
         updatePolicy()
-        controller.reset(initialLayerFor(info))
+        val presentation = editorPresentation(info)
+        controller.reset(presentation.homeLayer, presentation)
         suggestionModel.clear()
         suggestionModel.refresh()
         lifecycleRegistry.currentState = Lifecycle.State.RESUMED
@@ -248,7 +277,7 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
         proseField.value = false
         swipeTyper.cancel()
         suggestionModel.clear()
-        WordEngines.ready?.clearLookupCache()
+        WordEngines.clearLookupCaches()
         controller.reset()
     }
 
@@ -260,17 +289,6 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
         clipboard.stop()
         translate.close()
         scope.cancel()
-    }
-
-    private fun initialLayerFor(info: EditorInfo?): Layer {
-        val cls = (info?.inputType ?: 0) and EditorInfo.TYPE_MASK_CLASS
-        return if (cls == EditorInfo.TYPE_CLASS_NUMBER || cls == EditorInfo.TYPE_CLASS_PHONE ||
-            cls == EditorInfo.TYPE_CLASS_DATETIME
-        ) {
-            Layer.Symbols1
-        } else {
-            Layer.Letters
-        }
     }
 
     private fun isPrivateField(info: EditorInfo?): Boolean = isPasswordField(info) ||
@@ -313,11 +331,14 @@ class AlKeyboardService : InputMethodService(), LifecycleOwner, ViewModelStoreOw
         controller.policy = TypingPolicy(
             autocorrect = s.autocorrect && prose && !noSuggestions,
             autoCapitalize = s.autoCapitalize && prose && type and EditorInfo.TYPE_TEXT_FLAG_CAP_SENTENCES != 0,
+            capitalizeWords = s.autoCapitalize && prose && type and EditorInfo.TYPE_TEXT_FLAG_CAP_WORDS != 0,
+            capitalizeCharacters = s.autoCapitalize && prose && type and EditorInfo.TYPE_TEXT_FLAG_CAP_CHARACTERS != 0,
             doubleSpacePeriod = s.doubleSpacePeriod && prose,
             sensitive = privateField,
             correctionMode = s.correctionMode,
+            language = s.typingLanguage,
             learningEpoch = s.learningEpoch.takeIf { s.learningEnabled && prose && !noSuggestions && !privateField && inputViewActive },
-            learnedWords = if (s.learningEnabled && prose && !noSuggestions && !privateField) s.learnedWords else emptyMap(),
+            learnedWords = if (s.learningEnabled && prose && !noSuggestions && !privateField) s.activeLearnedWords else emptyMap(),
         )
         controller.refreshAutoShift()
     }

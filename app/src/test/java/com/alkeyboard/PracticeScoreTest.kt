@@ -11,5 +11,7 @@ class PracticeScoreTest {
         assertEquals(1, practiceScore("see you tomorrow", "see tomorrow").errors)
         assertEquals(1, practiceScore("I want to go", "I went to go").errors)
         assertEquals(1, practiceScore("hello world", "hello there world").errors)
+        assertEquals(0, practiceScore("Hasta mañana", "hasta mañana").errors)
+        assertEquals(1, practiceScore("Hasta mañana", "hasta manana").errors)
     }
 }

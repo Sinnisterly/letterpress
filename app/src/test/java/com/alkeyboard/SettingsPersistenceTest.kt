@@ -8,6 +8,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.alkeyboard.data.KeyMap
 import com.alkeyboard.data.KeyOverride
+import com.alkeyboard.data.TypingLanguage
+import com.alkeyboard.data.LearningEvent
 import com.alkeyboard.data.KeyboardSettings
 import com.alkeyboard.data.SettingsRepository
 import com.alkeyboard.data.TextEffect
@@ -126,6 +128,27 @@ class SettingsPersistenceTest {
         repo.update { s }
         assertEquals(s.myWords, reopen().settings.first().myWords)
         assertEquals(s.myWords, s.resetToDefaults().myWords)
+    }
+
+    @Test
+    fun learnedVocabulariesAndLanguagePersistSeparately() = runBlocking {
+        repo.update { it.setLearning(true) }
+        val epoch = repo.settings.first().learningEpoch
+        repo.recordLearning(LearningEvent(epoch, "englishword", 3))
+        repo.update { it.withTypingLanguage(TypingLanguage.Spanish) }
+        repo.recordLearning(LearningEvent(epoch, "español", 3, TypingLanguage.Spanish))
+        repo.recordLearning(LearningEvent(epoch, "staleenglish", 3))
+        val spanish = reopen().settings.first()
+        assertEquals(TypingLanguage.Spanish, spanish.typingLanguage)
+        assertEquals("Español", spanish.spaceLabel)
+        assertEquals(mapOf("español" to 3), spanish.activeLearnedWords)
+        assertEquals(mapOf("englishword" to 3), spanish.learnedWords)
+        val bytes = file.readBytes().toString(Charsets.ISO_8859_1)
+        assertTrue(!bytes.contains("englishword") && !bytes.contains("español"))
+        repo.update { it.clearLearning() }
+        val reset = reopen().settings.first()
+        assertTrue(reset.learnedWords.isEmpty())
+        assertTrue(reset.learnedSpanishWords.isEmpty())
     }
 
     @Test

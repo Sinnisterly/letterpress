@@ -1,6 +1,7 @@
 package com.alkeyboard.ime
 
 import java.io.InputStream
+import com.alkeyboard.data.TypingLanguage
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -8,16 +9,17 @@ import kotlin.math.ln
 import kotlin.math.min
 import kotlin.math.floor
 
-/** An English word list with usage counts, sorted so prefixes can be found by binary search. */
+/** A language-specific word list with usage counts, sorted so prefixes can be found by binary search. */
 class WordDictionary private constructor(
     private val words: Array<String>,
     private val counts: LongArray,
+    val language: TypingLanguage,
 ) {
     private val index = HashMap<String, Int>(words.size * 2).also { m -> words.forEachIndexed { i, w -> m[w] = i } }
 
     private val byLength = words.indices.groupBy { words[it].length }.mapValues { (_, entries) -> entries.toIntArray() }
     private val masks = IntArray(words.size) { letterMask(words[it]) }
-    private val byEnds = words.indices.filter { words[it].length >= 2 }.groupBy { ends(words[it].first(), words[it].last()) }
+    private val byEnds = words.indices.filter { words[it].length >= 2 }.groupBy { ends(language.swipeLetter(words[it].first()), language.swipeLetter(words[it].last())) }
         .mapValues { (_, entries) -> entries.toIntArray() }
     private val logCounts = DoubleArray(words.size) { ln(counts[it].toDouble()) }
 
@@ -57,12 +59,15 @@ class WordDictionary private constructor(
 
         internal fun letterMask(word: String): Int {
             var mask = 0
-            for (c in word) if (c in 'a'..'z') mask = mask or (1 shl (c - 'a'))
+            for (c in word) {
+                val letter = if (c == 'ñ') 'n' else TypingLanguage.foldVowel(c)
+                if (letter in 'a'..'z') mask = mask or (1 shl (letter - 'a'))
+            }
             return mask
         }
 
         /** Original entries keep their counts; supplemental entries only fill gaps. */
-        fun parse(input: InputStream, extra: InputStream? = null): WordDictionary {
+        fun parse(input: InputStream, extra: InputStream? = null, language: TypingLanguage = TypingLanguage.English): WordDictionary {
             val entries = HashMap<String, Long>(100_000)
             fun read(source: InputStream) {
                 source.bufferedReader().useLines { lines ->
@@ -78,7 +83,7 @@ class WordDictionary private constructor(
             read(input)
             extra?.let(::read)
             val sorted = entries.keys.sorted().toTypedArray()
-            return WordDictionary(sorted, LongArray(sorted.size) { entries.getValue(sorted[it]) })
+            return WordDictionary(sorted, LongArray(sorted.size) { entries.getValue(sorted[it]) }, language)
         }
     }
 }
@@ -110,6 +115,9 @@ data class Candidate(val word: String, val cost: Double, val score: Double)
  * Suggestions and autocorrect from a bundled word list. It runs on the phone and never sends text anywhere.
  */
 class WordEngine(val dictionary: WordDictionary, private val bigrams: BigramModel = BigramModel.Empty) {
+    val language: TypingLanguage get() = dictionary.language
+    private val spellingForms: Map<String, String> get() =
+        if (language == TypingLanguage.English) CONTRACTIONS else SPANISH_ACCENTS
 
     /** The user's own words by lowercase form. They are left alone by autocorrect and offered as suggestions. */
     @Volatile
@@ -153,7 +161,7 @@ class WordEngine(val dictionary: WordDictionary, private val bigrams: BigramMode
         val protected = lower in own || (context.learned[lower] ?: 0) >= 3
         val known = protected || dictionary.contains(lower)
         if (known || lower.length > 1) out.add(lower)
-        val fix = if (protected) null else CONTRACTIONS[lower] ?: correction(lower, context)
+        val fix = if (protected) null else spellingForms[lower] ?: correction(lower, context)
         if (fix != null) out.add(fix)
         own.keys.filter { it.startsWith(lower) && it != lower }.sortedBy { it.length }.take(2).forEach(out::add)
         context.learned.entries.filter { it.key.startsWith(lower) && it.key != lower && it.value >= 2 }
@@ -170,12 +178,12 @@ class WordEngine(val dictionary: WordDictionary, private val bigrams: BigramMode
 
     /** Fixes clear spelling slips without replacing personal vocabulary or valid everyday words. */
     fun correct(typed: String, context: TypingContext): String? {
-        if (typed == "i") return "I"
+        if (language == TypingLanguage.English && typed == "i") return "I"
         if (typed.length !in 2..MAX_LOOKUP_LENGTH || typed.any { !it.isLetter() && it != '\'' }) return null
         val lower = typed.lowercase(Locale.ROOT)
         if (lower in mine || (context.learned[lower] ?: 0) >= 3) return null
-        if (lower.startsWith("i'")) return if (typed[0] == 'i') "I" + typed.substring(1) else null
-        CONTRACTIONS[lower]?.let { return matchCase(it, typed) }
+        if (language == TypingLanguage.English && lower.startsWith("i'")) return if (typed[0] == 'i') "I" + typed.substring(1) else null
+        spellingForms[lower]?.let { return matchCase(it, typed) }
         if (lower.contains('\'')) return null
         return correction(lower, context)?.let { matchCase(it, typed) }
     }
@@ -184,7 +192,7 @@ class WordEngine(val dictionary: WordDictionary, private val bigrams: BigramMode
         if (lower.length !in 2..MAX_LOOKUP_LENGTH) return null
         val typedCount = dictionary.count(lower)
         val mode = context.mode
-        if (typedCount > 0 && (mode == CorrectionMode.Conservative || typedCount.toDouble() * RARE_RATIO >= dictionary.highestCount)) return null
+        if (typedCount > 0 && (language == TypingLanguage.Spanish || mode == CorrectionMode.Conservative || typedCount.toDouble() * RARE_RATIO >= dictionary.highestCount)) return null
         val ceiling = maxCostFor(lower.length) + when (mode) {
             CorrectionMode.Conservative -> -0.1
             CorrectionMode.Balanced -> 0.0
@@ -197,9 +205,9 @@ class WordEngine(val dictionary: WordDictionary, private val bigrams: BigramMode
             return if (slip && typedCount.toDouble() * RARE_RATIO < bestCount) best.word else null
         }
         val minCount = when (mode) {
-            CorrectionMode.Conservative -> 2 * MIN_CORRECTION_COUNT
-            CorrectionMode.Balanced -> MIN_CORRECTION_COUNT
-            CorrectionMode.Aggressive -> MIN_CORRECTION_COUNT / 2
+            CorrectionMode.Conservative -> 2 * language.minimumCorrectionCount
+            CorrectionMode.Balanced -> language.minimumCorrectionCount
+            CorrectionMode.Aggressive -> language.minimumCorrectionCount / 2
         }
         return if (bestCount >= minCount || (context.learned[best.word] ?: 0) >= 3) best.word else null
     }
@@ -227,7 +235,7 @@ class WordEngine(val dictionary: WordDictionary, private val bigrams: BigramMode
             for (i in dictionary.indexesOfLength(length)) {
                 if (Integer.bitCount(mask xor dictionary.maskAt(i)) > maxDifferent) continue
                 val w = dictionary.wordAt(i)
-                val cost = editCost(lower, w, maxCost, buffers)
+                val cost = editCost(lower, w, maxCost, buffers, language)
                 if (cost > maxCost) continue
                 val first = if (w[0] == lower[0]) 0.0 else 0.4
                 out.add(Candidate(w, cost, dictionary.logCountAt(i) - COST_WEIGHT * (cost + first)))
@@ -267,8 +275,18 @@ class WordEngine(val dictionary: WordDictionary, private val bigrams: BigramMode
         private const val COST_WEIGHT = 6.0
         private const val MAX_LOOKUP_LENGTH = 40
         private const val SUGGEST_MAX_COST = 1.6
-        private const val MIN_CORRECTION_COUNT = 1_000_000L
         private const val RARE_RATIO = 2000
+
+        // Unambiguous missing accents in frequent Spanish words. Valid pairs such as si/sí and ano/año
+        // are deliberately left to the user, since a different accent can change the meaning.
+        private val SPANISH_ACCENTS = mapOf(
+            "manana" to "mañana", "espanol" to "español", "tambien" to "también",
+            "despues" to "después", "adios" to "adiós", "telefono" to "teléfono",
+            "musica" to "música", "camion" to "camión", "corazon" to "corazón",
+            "facil" to "fácil", "dificil" to "difícil", "miercoles" to "miércoles",
+            "sabado" to "sábado",
+            "informacion" to "información", "atencion" to "atención",
+        )
 
         val CONTRACTIONS: Map<String, String> = mapOf(
             "dont" to "don't", "cant" to "can't", "wont" to "won't", "didnt" to "didn't", "doesnt" to "doesn't",
@@ -292,7 +310,7 @@ class WordEngine(val dictionary: WordDictionary, private val bigrams: BigramMode
          * Weighted edit distance with early exit. Neighboring keys are a cheaper substitution, a missing letter
          * (especially a doubled one) is cheaper than an extra one, and swapping two letters costs less than two edits.
          */
-        internal fun editCost(a: String, b: String, limit: Double): Double = editCost(a, b, limit, EditBuffers(b.length + 1))
+        internal fun editCost(a: String, b: String, limit: Double): Double = editCost(a, b, limit, EditBuffers(b.length + 1), TypingLanguage.English)
 
         private class EditBuffers(size: Int) {
             val twoBack = DoubleArray(size)
@@ -300,7 +318,15 @@ class WordEngine(val dictionary: WordDictionary, private val bigrams: BigramMode
             val current = DoubleArray(size)
         }
 
-        private fun editCost(a: String, b: String, limit: Double, buffers: EditBuffers): Double {
+        private fun spanishAdjacent(a: Char, b: Char): Boolean {
+            val first = TypingLanguage.foldVowel(a)
+            val second = TypingLanguage.foldVowel(b)
+            if (first == 'ñ') return second in "lop"
+            if (second == 'ñ') return first in "lop"
+            return KeyGrid.adjacent(first, second)
+        }
+
+        private fun editCost(a: String, b: String, limit: Double, buffers: EditBuffers, language: TypingLanguage): Double {
             val n = a.length
             val m = b.length
             if (abs(n - m) > limit + 1) return Double.MAX_VALUE
@@ -317,6 +343,8 @@ class WordEngine(val dictionary: WordDictionary, private val bigrams: BigramMode
                     val cb = b[j - 1]
                     val sub = when {
                         ca == cb -> 0.0
+                        language == TypingLanguage.Spanish && TypingLanguage.foldVowel(ca) == TypingLanguage.foldVowel(cb) -> 0.28
+                        language == TypingLanguage.Spanish && spanishAdjacent(ca, cb) -> 0.55
                         KeyGrid.adjacent(ca, cb) -> 0.55
                         else -> 1.0
                     }

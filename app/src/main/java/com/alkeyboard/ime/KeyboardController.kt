@@ -2,13 +2,15 @@ package com.alkeyboard.ime
 
 import java.util.Locale
 import com.alkeyboard.data.LearningEvent
+import com.alkeyboard.data.KeyMap
+import com.alkeyboard.data.TypingLanguage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-enum class Layer { Letters, Symbols1, Symbols2, Emoji, Clipboard, Translate }
+enum class Layer { Letters, Symbols1, Symbols2, Pad, Emoji, Clipboard, Translate }
 
 enum class ShiftState { Off, Once, Caps }
 
@@ -18,16 +20,20 @@ data class KeyboardState(
     val layer: Layer = Layer.Letters,
     val shift: ShiftState = ShiftState.Off,
     val preview: KeyPreview? = null,
+    val presentation: EditorPresentation = EditorPresentation(),
 )
 
 /** Which typing helpers apply to the field that has focus. The host sets this from settings and the field type. */
 data class TypingPolicy(
     val autocorrect: Boolean = false,
     val autoCapitalize: Boolean = false,
+    val capitalizeWords: Boolean = false,
+    val capitalizeCharacters: Boolean = false,
     val doubleSpacePeriod: Boolean = false,
     /** A password field has focus: the clipboard list is hidden and nothing from the field is read for translation. */
     val sensitive: Boolean = false,
     val correctionMode: CorrectionMode = CorrectionMode.Balanced,
+    val language: TypingLanguage = TypingLanguage.English,
     val learningEpoch: Long? = null,
     val learnedWords: Map<String, Int> = emptyMap(),
 )
@@ -68,7 +74,8 @@ class KeyboardController(
     private var swipeWord: String? = null
     private var swipeAlternatives: List<String> = emptyList()
 
-    private val activeHolds = LinkedHashMap<String, String>()
+    private data class ActiveHold(val choices: List<String>, var selected: Int = 0)
+    private val activeHolds = LinkedHashMap<String, ActiveHold>()
     private var holdGeneration = 0L
     private var autoShifted = false
     private var lastCursorContext: CursorContext? = null
@@ -93,13 +100,13 @@ class KeyboardController(
 
     private data class Fix(val original: String, val replacement: String, val trigger: String)
 
-    fun reset(layer: Layer = Layer.Letters) {
+    fun reset(layer: Layer = Layer.Letters, presentation: EditorPresentation = EditorPresentation()) {
         editorSession++
         editRevision++
         translation = null
         holdGeneration++
         activeHolds.clear()
-        _state.value = KeyboardState(layer = layer)
+        _state.value = KeyboardState(layer = layer, presentation = presentation, shift = if (policy.capitalizeCharacters && layer == Layer.Letters) ShiftState.Caps else ShiftState.Off)
         lastShiftTapAt = NEVER
         lastSpaceAt = NEVER
         keepWord = null
@@ -107,6 +114,21 @@ class KeyboardController(
         forgetEdits()
         lastCursorContext = cursorContext()
         refreshAutoShift()
+    }
+
+    /** A new language must not accept a pending action or a result from the previous one. */
+    fun languageChanged() {
+        editorSession++
+        editRevision++
+        lastSpaceAt = NEVER
+        lastShiftTapAt = NEVER
+        keepWord = null
+        translation = null
+        cancelHold()
+        forgetEdits()
+        lastCursorContext = cursorContext()
+        refreshAutoShift()
+        onTextChanged?.invoke()
     }
 
     /** Types a key's main character. Shift applies on the letter layer and releases after one letter. */
@@ -275,7 +297,7 @@ class KeyboardController(
         translation = null
         holdGeneration++
         activeHolds.clear()
-        _state.update { it.copy(layer = layer, preview = null) }
+        _state.update { it.copy(layer = if (layer == Layer.Letters) it.presentation.homeLayer else layer, preview = null) }
     }
 
     fun toggleSymbolPage() {
@@ -284,20 +306,41 @@ class KeyboardController(
     }
 
     /** A held key owns its own secondary character even when another thumb taps or holds a key. */
-    suspend fun beginHold(keyId: String, secondary: String?, delayMs: Long, session: Long = editorSession) {
-        if (secondary == null) return
+    suspend fun beginHold(keyId: String, secondary: String?, delayMs: Long, session: Long = editorSession) =
+        beginHold(keyId, listOfNotNull(secondary), delayMs, session)
+
+    suspend fun beginHold(keyId: String, choices: List<String>, delayMs: Long, session: Long = editorSession) {
+        val available = choices.filter { it.isNotEmpty() }.distinct().take(KeyMap.MAX_HOLD_CHOICES)
+        if (available.isEmpty()) return
         val generation = holdGeneration
         delay(delayMs)
         if (session != editorSession || generation != holdGeneration) return
         activeHolds.remove(keyId)
-        activeHolds[keyId] = secondary
+        activeHolds[keyId] = ActiveHold(available)
         refreshHoldPreview()
     }
 
+    fun hasHold(keyId: String): Boolean = keyId in activeHolds
+
+    fun selectHold(keyId: String, index: Int) {
+        val hold = activeHolds[keyId] ?: return
+        if (index in hold.choices.indices) {
+            hold.selected = index
+            refreshHoldPreview()
+        }
+    }
+
     fun endHold(keyId: String, primary: String) {
-        val secondary = activeHolds.remove(keyId)
+        val hold = activeHolds.remove(keyId)
         refreshHoldPreview()
-        if (secondary != null) typeLiteral(secondary) else typePrimary(primary)
+        if (hold == null) {
+            typePrimary(primary)
+        } else {
+            val chosen = hold.choices[hold.selected]
+            // The existing default hold is literal. Extra accented letters also support Shift.
+            if (hold.selected > 0 && chosen.any(Char::isLetter) && _state.value.shift != ShiftState.Off) typePrimary(chosen)
+            else typeLiteral(chosen)
+        }
     }
 
     fun cancelHold(keyId: String? = null) {
@@ -309,7 +352,7 @@ class KeyboardController(
     }
 
     private fun refreshHoldPreview() {
-        val visible = activeHolds.entries.lastOrNull()?.let { KeyPreview(it.key, it.value) }
+        val visible = activeHolds.entries.lastOrNull()?.let { KeyPreview(it.key, it.value.choices[it.value.selected]) }
         if (_state.value.preview != visible) _state.update { it.copy(preview = visible) }
     }
 
@@ -348,7 +391,7 @@ class KeyboardController(
     private fun learnWord(word: String, weight: Int) {
         val epoch = policy.learningEpoch ?: return
         if (policy.sensitive || word.isBlank()) return
-        onLearn?.invoke(LearningEvent(epoch, word, weight))
+        onLearn?.invoke(LearningEvent(epoch, word, weight, policy.language))
     }
 
     private fun learnCompletedWord() {
@@ -433,7 +476,7 @@ class KeyboardController(
         val charBefore = before.getOrNull(before.length - word.length - 1)
         if (charBefore != null && charBefore in NOT_PROSE) return false
         val capitalized = word.length > 1 && word[0].isUpperCase()
-        if (capitalized && !startsSentence(before.dropLast(word.length)) && word.lowercase(Locale.ROOT) !in WordEngine.CONTRACTIONS) {
+        if (capitalized && !startsSentence(before.dropLast(word.length)) && !(policy.language == TypingLanguage.English && word.lowercase(Locale.ROOT) in WordEngine.CONTRACTIONS)) {
             return false
         }
         val fix = e.correct(word, typingContext(before, word)) ?: return false
@@ -464,9 +507,11 @@ class KeyboardController(
 
     /** Turns shift on at the start of a sentence, and off again if the cursor moved away from one. */
     fun refreshAutoShift() {
-        if (!policy.autoCapitalize || _state.value.layer != Layer.Letters) return
+        if ((!policy.autoCapitalize && !policy.capitalizeWords) || policy.capitalizeCharacters || _state.value.layer != Layer.Letters) return
         val shift = _state.value.shift
-        val atStart = startsSentence(editor.textBeforeCursor(SENTENCE_LOOKBACK))
+        val before = editor.textBeforeCursor(SENTENCE_LOOKBACK)
+        val atStart = if (policy.capitalizeWords) before.isEmpty() || before.last().isWhitespace() || before.last() in OPENERS
+            else startsSentence(before)
         when {
             atStart && shift == ShiftState.Off -> {
                 autoShifted = true

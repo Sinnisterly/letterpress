@@ -21,10 +21,10 @@ The screenshots use a plain generated background and test text. Nothing in them 
 ## What it does
 
 - Borderless keys over a custom background, with a crop tool, dimming, blur, and picture effects such as vignette, grain, tint and pixelate
-- A QWERTY layout with number and symbol layers, an emoji panel, and an optional number row
-- Hold a key to type the small character, with a hold time you can set from 200 to 600 ms
+- English and Spanish layouts, dedicated number/PIN/phone/date keyboards, symbol layers, an emoji panel, and an optional number row
+- Hold a key to type its default alternate, or slide across a tray of configurable alternate characters and accents; hold time is adjustable from 200 to 600 ms
 - Shift with double tap for caps lock, backspace that speeds up from letters to words as you hold it, and a space bar you can drag to move the cursor
-- Autocorrect with adjustable strength, context-aware suggestions, next-word predictions and swipe typing, all on the phone, English only
+- Autocorrect with adjustable strength, context-aware suggestions, next-word predictions and swipe typing, all on the phone in English or Spanish
 - Optional encrypted personal learning that can be reset or switched off at any time
 - My words, a list of names and slang that autocorrect leaves alone and the suggestion bar offers. Add a word in the Typing tab, or press and hold it in the suggestion bar
 - A toolbar above the suggestions with clipboard history, translate, select all, copy, cut and paste
@@ -128,7 +128,7 @@ The source is public so you do not have to take the privacy claims on trust. Her
 - Translate is optional and off by default. It uses Google's ML Kit, which runs the translation on the phone. As far as Google documents, ML Kit also reports performance and usage figures to Google. The About screen in the app says this in full.
 - The DaFont browser only opens dafont.com over HTTPS and only downloads from DaFont hosts.
 - Clipboard history is off by default for new installations. Turn it on in Extras to keep recent copies in memory, or turn it off to clear them. Pinned clips are encrypted with a key held in the Android Keystore before they are saved. Sensitive clips are skipped, and the clipboard list and Translate are hidden or disabled in password and other private fields.
-- Autocorrect, suggestions and swipe use the original English vocabulary plus supplemental word and phrase frequencies bundled in `app/src/main/assets`. Optional personal learning is off by default, stores bounded encrypted word preferences (not raw text or swipe paths), excludes private fields, and is erased when reset or switched off. Nothing you type leaves the phone.
+- Autocorrect, suggestions and swipe use bundled English and Spanish word and phrase data in `app/src/main/assets`. Optional personal learning is off by default, stores bounded encrypted word preferences separately per language (not raw text or swipe paths), excludes private fields, and is erased when reset or switched off. Nothing you type leaves the phone.
 
 If you find a claim here that the code does not support, please open an issue.
 
@@ -160,7 +160,7 @@ Tap the keyboard switch button on the toolbar, or the keyboard icon that Android
 
 ### Which languages does it support?
 
-English only. Autocorrect, suggestions and swipe typing all use an English word list. Translate handles many other languages, and each language pack is a download of about 30 MB.
+English and Spanish typing packs are bundled and work without a network connection. Spanish has its own ñ key, punctuation, accents, vocabulary and a starter phrase model. Select the pack in Typing settings or hold the emoji key to switch. The regular spacebar hold still opens the system keyboard picker. Translate handles many other languages separately, and its translation packs are downloads of about 30 MB each. Spanish spelling and swipe behavior should be tested with native speakers before claiming the same accuracy as English.
 
 ## Project layout
 
@@ -206,5 +206,6 @@ Made by Sinnisterly (https://github.com/Sinnisterly).
 
 - The interface uses Bodoni Moda and Libre Franklin under the SIL Open Font License 1.1.
 - The word and phrase lists are derived from SymSpell English frequency data (MIT license). The original list is retained; the supplemental datasets and their pinned source revision are documented in `app/src/main/assets/licenses/English-typing-data.txt` alongside the license.
+- Spanish vocabulary is adapted from [FrequencyWords](https://github.com/hermitdave/FrequencyWords) by Hermit Dave (OpenSubtitles 2018, CC BY-SA 4.0). The pinned source, changes and license are in `app/src/main/assets/licenses/Spanish-typing-data.txt`. Spanish phrase rankings are a small starter list.
 - Translation uses Google's ML Kit.
 - Fonts downloaded from DaFont keep their own licenses, and many are free for personal use only.

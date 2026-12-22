@@ -1,6 +1,7 @@
 package com.alkeyboard.ime
 
 import android.content.Context
+import com.alkeyboard.data.TypingLanguage
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -17,26 +18,28 @@ import kotlinx.coroutines.withContext
 
 /** Loads the bundled word list once for the whole app and hands it out when it is ready. */
 object WordEngines {
-    private var loading: Deferred<WordEngine>? = null
+    private val loading = HashMap<TypingLanguage, Deferred<WordEngine>>()
+    private val applied = HashMap<TypingLanguage, List<String>>()
 
-    /** The user's own words. They reach the engine as soon as it has loaded. */
     @Volatile
     var myWords: List<String> = emptyList()
 
     @Synchronized
-    fun start(context: Context) {
-        if (loading != null) return
+    fun start(context: Context, language: TypingLanguage = TypingLanguage.English) {
+        if (loading.containsKey(language)) return
         val app = context.applicationContext
-        loading = CoroutineScope(Dispatchers.Default).async {
+        loading[language] = CoroutineScope(Dispatchers.Default).async {
             val dictionary = try {
-                app.assets.open("words_en.txt").use { original ->
-                    app.assets.open("words_en_extra.txt").use { extra -> WordDictionary.parse(original, extra) }
+                app.assets.open(language.wordAsset).use { original ->
+                    val extra = language.extraAsset
+                    if (extra == null) WordDictionary.parse(original, language = language)
+                    else app.assets.open(extra).use { WordDictionary.parse(original, it, language) }
                 }
             } catch (_: IOException) {
-                app.assets.open("words_en.txt").use { WordDictionary.parse(it) }
+                app.assets.open(language.wordAsset).use { WordDictionary.parse(it, language = language) }
             }
             val phrases = try {
-                app.assets.open("bigrams_en.txt").use { BigramModel.parse(it, dictionary) }
+                app.assets.open(language.phraseAsset).use { BigramModel.parse(it, dictionary) }
             } catch (_: IOException) {
                 BigramModel.Empty
             }
@@ -44,16 +47,27 @@ object WordEngines {
         }
     }
 
-    private var applied: List<String>? = null
-
-    /** The engine, or null while the list is still loading (or if it failed to load). */
+    /** Never falls back to a different language while the requested pack loads. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val ready: WordEngine?
-        @Synchronized get() {
-            val d = loading ?: return null
-            if (!d.isCompleted || d.getCompletionExceptionOrNull() != null) return null
-            return d.getCompleted().also { if (applied !== myWords) { it.setMyWords(myWords); applied = myWords } }
+    @Synchronized
+    fun ready(language: TypingLanguage): WordEngine? {
+        val d = loading[language] ?: return null
+        if (!d.isCompleted || d.getCompletionExceptionOrNull() != null) return null
+        return d.getCompleted().also { engine ->
+            val words = myWords
+            if (applied[language] !== words) {
+                engine.setMyWords(words)
+                applied[language] = words
+            }
         }
+    }
+
+    val ready: WordEngine? get() = ready(TypingLanguage.English)
+
+    @Synchronized
+    fun clearLookupCaches() {
+        for (language in TypingLanguage.entries) ready(language)?.clearLookupCache()
+    }
 }
 
 /** Keeps the suggestion strip's words up to date without doing the lookup on the UI thread. */

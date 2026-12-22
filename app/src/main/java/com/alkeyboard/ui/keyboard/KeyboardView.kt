@@ -60,7 +60,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -70,6 +69,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.alkeyboard.data.DefaultLayout
+import com.alkeyboard.data.TypingLanguage
 import com.alkeyboard.data.KeyMap
 import com.alkeyboard.ime.uniqueLetterPositions
 import com.alkeyboard.data.KeySpec
@@ -81,6 +81,11 @@ import com.alkeyboard.data.cleanWord
 import com.alkeyboard.data.OneHanded
 import com.alkeyboard.ime.KeyboardController
 import com.alkeyboard.ime.Layer
+import com.alkeyboard.ime.EditorPresentation
+import com.alkeyboard.ime.FieldLayout
+import com.alkeyboard.ime.HoldTrayPlacement
+import com.alkeyboard.ime.KeyPreview
+import androidx.compose.ui.layout.findRootCoordinates
 import com.alkeyboard.ime.Pt
 import com.alkeyboard.ime.ShiftState
 import com.alkeyboard.ime.SwipeTyper
@@ -102,9 +107,11 @@ private class KeyEnv(
     val haptic: () -> Unit,
     val scope: kotlinx.coroutines.CoroutineScope,
     val geometry: SwipeGeometry,
+    val presentation: EditorPresentation,
     val swipe: SwipeTyper?,
     /** Long press on the space bar, as on Gboard and Samsung Keyboard: switch keyboard or language. */
     val onSwitch: (() -> Unit)?,
+    val onChangeLanguage: (() -> Unit)?,
 )
 
 /** Key positions are indexed by stable layout IDs, not the characters a remap might replace. */
@@ -144,8 +151,8 @@ fun KeyboardView(
     val style = remember(settings, fontFamily) { KeyboardStyle(settings, fontFamily) }
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    val geometry = remember(state.layer) { SwipeGeometry() }
-    val env = remember(controller, settings, style, view, scope, swipe, extras, geometry) {
+    val geometry = remember(state.layer, settings.typingLanguage) { SwipeGeometry() }
+    val env = remember(controller, settings, style, view, scope, swipe, extras, geometry, state.presentation) {
         KeyEnv(
             controller, settings, style,
             haptic = {
@@ -157,8 +164,15 @@ fun KeyboardView(
             },
             scope = scope,
             geometry = geometry,
+            presentation = state.presentation,
             swipe = swipe,
             onSwitch = extras?.onSwitchKeyboard,
+            onChangeLanguage = extras?.let { actions ->
+                { actions.onUpdate { current ->
+                    val next = if (current.typingLanguage == TypingLanguage.English) TypingLanguage.Spanish else TypingLanguage.English
+                    current.withTypingLanguage(next)
+                } }
+            },
         )
     }
 
@@ -219,8 +233,9 @@ fun KeyboardView(
                 }
             }
             when (state.layer) {
-                Layer.Letters -> LetterLayer(env, state.shift, state.preview?.keyId)
+                Layer.Letters -> LetterLayer(env, state.shift, state.preview)
                 Layer.Symbols1, Layer.Symbols2 -> SymbolLayer(env, state.layer)
+                Layer.Pad -> PadLayer(env)
                 Layer.Emoji -> EmojiLayer(env, emojiDark(settings, background))
                 Layer.Clipboard -> ClipboardPanel(
                     settings, style, controller, extras?.clipboard, extras?.onUpdate ?: {}, env.haptic,
@@ -256,8 +271,8 @@ private fun KeyRow(env: KeyEnv, content: @Composable RowScope.() -> Unit) {
 }
 
 @Composable
-private fun LetterLayer(env: KeyEnv, shift: ShiftState, previewKey: String?) {
-    SwipeLayer(env) { LetterRows(env, shift, previewKey) }
+private fun LetterLayer(env: KeyEnv, shift: ShiftState, preview: KeyPreview?) {
+    SwipeLayer(env) { LetterRows(env, shift, preview) }
 }
 
 /**
@@ -353,29 +368,36 @@ private fun finishSwipe(env: KeyEnv, path: List<Pt>, origin: Offset, boxes: Map<
 }
 
 @Composable
-private fun ColumnScope.LetterRows(env: KeyEnv, shift: ShiftState, previewKey: String?) {
+private fun ColumnScope.LetterRows(env: KeyEnv, shift: ShiftState, preview: KeyPreview?) {
     val map = env.settings.keyMap
-    val rows = DefaultLayout.rows.map { row -> row.map(map::resolve) }
+    val spanish = env.settings.typingLanguage == TypingLanguage.Spanish
+    val rows = (if (spanish) DefaultLayout.spanishRows else DefaultLayout.rows).map { row -> row.map(map::resolve) }
     if (env.settings.numberRow) {
         KeyRow(env) { "1234567890".forEach { SymbolKey(env, it.toString(), 1f) } }
     }
-    KeyRow(env) { rows[0].forEach { LetterKey(env, it, 1f, shift, previewKey, bubbleAbove = false) } }
+    KeyRow(env) { rows[0].forEach { LetterKey(env, it, 1f, shift, preview?.takeIf { held -> held.keyId == it.id }, bubbleAbove = false) } }
     KeyRow(env) {
-        Spacer(Modifier.weight(0.5f))
-        rows[1].forEach { LetterKey(env, it, 1f, shift, previewKey) }
-        Spacer(Modifier.weight(0.5f))
+        if (rows[1].size == 9) Spacer(Modifier.weight(0.5f))
+        rows[1].forEach { LetterKey(env, it, 1f, shift, preview?.takeIf { held -> held.keyId == it.id }) }
+        if (rows[1].size == 9) Spacer(Modifier.weight(0.5f))
     }
     KeyRow(env) {
         ShiftKey(env, shift, 1.5f)
-        rows[2].forEach { LetterKey(env, it, 1f, shift, previewKey) }
+        rows[2].forEach { LetterKey(env, it, 1f, shift, preview?.takeIf { held -> held.keyId == it.id }) }
         BackspaceKey(env, 1.5f)
     }
     BottomRow(
         env,
         leftLabel = "?123",
         onLeft = { env.controller.showLayer(Layer.Symbols1) },
-        comma = { LetterKey(env, map.resolve(DefaultLayout.comma), 1f, shift, previewKey, labelColor = env.style.action, reserveSecondary = false) },
-        period = { LetterKey(env, map.resolve(DefaultLayout.period), 1f, shift, previewKey, labelColor = env.style.action, reserveSecondary = false) },
+        comma = {
+            when (env.presentation.layout) {
+                FieldLayout.Email -> SymbolKey(env, "@", 1f, env.style.action)
+                FieldLayout.Url -> SymbolKey(env, "/", 1f, env.style.action)
+                else -> LetterKey(env, map.resolve(if (spanish) DefaultLayout.spanishComma else DefaultLayout.comma), 1f, shift, preview?.takeIf { it.keyId == DefaultLayout.comma.id }, labelColor = env.style.action, reserveSecondary = spanish)
+            }
+        },
+        period = { LetterKey(env, map.resolve(if (spanish) DefaultLayout.spanishPeriod else DefaultLayout.period), 1f, shift, preview?.takeIf { it.keyId == DefaultLayout.period.id }, labelColor = env.style.action, reserveSecondary = spanish) },
     )
 }
 
@@ -426,15 +448,56 @@ private fun BottomRow(
         TapKey(env, 1.5f, "key-layer", onTap = onLeft) {
             KeyLabel(leftLabel, env.style.action, env.style.actionLabelSize, env.style, weight = FontWeight.Medium)
         }
-        TapKey(env, 1f, "key-emoji", onTap = { env.controller.showLayer(Layer.Emoji) }) {
-            KeyIcon(KeyIcons.Emoji, env.style)
+        if (env.presentation.layout == FieldLayout.Email || env.presentation.layout == FieldLayout.Url) {
+            TapKey(env, 1f, "key-domain", onTap = { env.controller.typeLiteral(".com") }) {
+                KeyLabel(".com", env.style.action, env.style.actionLabelSize * 0.8f, env.style)
+            }
+        } else {
+            TapKey(env, 1f, "key-emoji", onTap = { env.controller.showLayer(Layer.Emoji) }, onHold = env.onChangeLanguage) {
+                KeyIcon(KeyIcons.Emoji, env.style)
+            }
         }
         comma()
         SpaceKey(env, 3.5f)
         period()
-        TapKey(env, 2f, "key-enter", onTap = env.controller::enter) {
-            KeyIcon(KeyIcons.Enter, env.style, size = 28.dp)
-        }
+        EnterKey(env, 2f)
+    }
+}
+
+@Composable
+private fun PadLayer(env: KeyEnv) {
+    val extra = env.presentation.layout.extraKeys
+    @Composable
+    fun RowScope.PadExtra(index: Int) {
+        val text = extra.getOrNull(index)
+        if (text == null) Spacer(Modifier.weight(1f)) else SymbolKey(env, text, 1f, env.style.action)
+    }
+    KeyRow(env) {
+        "123".forEach { SymbolKey(env, it.toString(), 1f) }
+        BackspaceKey(env, 1f)
+    }
+    KeyRow(env) {
+        "456".forEach { SymbolKey(env, it.toString(), 1f) }
+        PadExtra(0)
+    }
+    KeyRow(env) {
+        "789".forEach { SymbolKey(env, it.toString(), 1f) }
+        PadExtra(1)
+    }
+    KeyRow(env) {
+        PadExtra(2)
+        SymbolKey(env, "0", 1f)
+        PadExtra(3)
+        EnterKey(env, 1f)
+    }
+}
+
+@Composable
+private fun RowScope.EnterKey(env: KeyEnv, weight: Float) {
+    TapKey(env, weight, "key-enter", onTap = env.controller::enter) {
+        val action = env.presentation.enterLabel
+        if (action == null) KeyIcon(KeyIcons.Enter, env.style, size = 28.dp)
+        else KeyLabel(action, env.style.action, env.style.actionLabelSize, env.style, weight = FontWeight.Medium)
     }
 }
 
@@ -455,17 +518,35 @@ private fun RowScope.TapKey(
     weight: Float,
     tag: String,
     onTap: () -> Unit,
+    onHold: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val session = remember { LongArray(1) }
+    val holdJob = remember { arrayOfNulls<Job>(1) }
+    val held = remember { BooleanArray(1) }
     Box(
         Modifier
             .weight(weight)
             .fillMaxHeight()
             .testTag(tag)
             .keyGestures(
-                onPress = { session[0] = env.controller.editorSession; env.haptic() },
-                onRelease = { inside -> if (inside && session[0] == env.controller.editorSession) onTap() },
+                onPress = {
+                    session[0] = env.controller.editorSession
+                    held[0] = false
+                    env.haptic()
+                    if (onHold != null) holdJob[0] = env.scope.launch {
+                        delay(SPACE_HOLD_MS)
+                        if (session[0] == env.controller.editorSession) {
+                            held[0] = true
+                            onHold()
+                        }
+                    }
+                },
+                onRelease = { inside ->
+                    holdJob[0]?.cancel()
+                    if (inside && !held[0] && session[0] == env.controller.editorSession) onTap()
+                },
+                onCancel = { holdJob[0]?.cancel() },
             )
             .then(Modifier.keyChrome(env)),
         contentAlignment = Alignment.Center,
@@ -583,40 +664,64 @@ private fun RowScope.LetterKey(
     spec: KeySpec,
     weight: Float,
     shift: ShiftState,
-    previewKey: String?,
+    preview: KeyPreview?,
     bubbleAbove: Boolean = true,
     labelColor: Color = env.style.input,
     reserveSecondary: Boolean = true,
 ) {
     val holdJob = remember { arrayOfNulls<Job>(1) }
     val session = remember { LongArray(1) }
-    var keyWidth by remember { mutableIntStateOf(0) }
+    var keyBounds by remember { mutableStateOf(Rect.Zero) }
+    var rootWidth by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val choices = spec.holdChoices
+    val tray = HoldTrayPlacement.create(keyBounds.left, keyBounds.right, rootWidth.toFloat(),
+        choices.size, maxOf(keyBounds.width, with(density) { 36.dp.toPx() }))
+    val dragThreshold = with(density) { 8.dp.toPx() }
+    val slop = with(density) { 12.dp.toPx() }
+    fun pick(position: Offset, down: Offset): Boolean {
+        if (!env.controller.hasHold(spec.id) || choices.size < 2) return false
+        if ((position - down).getDistance() < dragThreshold) return true
+        val selected = tray.choiceAt(keyBounds.left + position.x)
+        if (selected != null && position.y in -keyBounds.height * 1.5f..keyBounds.height + slop) {
+            env.controller.selectHold(spec.id, selected)
+            return true
+        }
+        return false
+    }
     val style = env.style
     val label = if (shift != ShiftState.Off) spec.primary.uppercase(Locale.ROOT) else spec.primary
-    val showSecondary = env.settings.showSecondary && spec.secondary != null
+    val showSecondary = env.settings.showSecondary && choices.isNotEmpty()
 
     Box(
         Modifier
             .weight(weight)
             .fillMaxHeight()
-            .zIndex(if (previewKey == spec.id) 1f else 0f)
+            .zIndex(if (preview != null) 1f else 0f)
             .testTag("key-${spec.id}")
-            .onSizeChanged { keyWidth = it.width }
             .onGloballyPositioned { c ->
-                env.geometry.update(spec.id, c.boundsInRoot())
+                keyBounds = c.boundsInRoot()
+                rootWidth = c.findRootCoordinates().size.width
+                env.geometry.update(spec.id, keyBounds)
             }
             .keyGestures(
                 onPress = {
                     env.haptic()
                     session[0] = env.controller.editorSession
                     holdJob[0] = env.scope.launch {
-                        env.controller.beginHold(spec.id, spec.secondary, env.settings.holdDelayMs.toLong(), session[0])
+                        env.controller.beginHold(spec.id, choices, env.settings.holdDelayMs.toLong(), session[0])
                     }
                 },
-                onRelease = { inside ->
+                onMove = { position, down ->
+                    if (session[0] == env.controller.editorSession) pick(position, down)
+                },
+                onReleaseAt = { position, down, inside ->
                     holdJob[0]?.cancel()
                     if (session[0] == env.controller.editorSession) {
-                        if (inside) env.controller.endHold(spec.id, spec.primary) else env.controller.cancelHold(spec.id)
+                        val held = env.controller.hasHold(spec.id)
+                        val moved = (position - down).getDistance() >= dragThreshold
+                        val allowed = if (held && choices.size > 1 && moved) pick(position, down) else inside
+                        if (allowed) env.controller.endHold(spec.id, spec.primary) else env.controller.cancelHold(spec.id)
                     }
                 },
                 onCancel = {
@@ -637,15 +742,66 @@ private fun RowScope.LetterKey(
                         .height(with(LocalDensity.current) { (style.secondarySize.toPx() * 1.25f).toDp() }),
                 ) {
                     if (showSecondary) {
-                        KeyLabel(spec.secondary.orEmpty(), style.input.copy(alpha = 0.75f), style.secondarySize, style, weight = FontWeight.Light)
+                        KeyLabel(choices.firstOrNull().orEmpty(), style.input.copy(alpha = 0.75f), style.secondarySize, style, weight = FontWeight.Light)
                     }
                 }
             }
             KeyLabel(label, labelColor, style.primarySize, style, weight = FontWeight.Medium)
         }
-        if (previewKey == spec.id) {
-            val secondary = spec.secondary
-            if (secondary != null) PreviewBubble(secondary, env, keyWidth, bubbleAbove)
+        if (preview != null && choices.isNotEmpty()) {
+            if (choices.size == 1) PreviewBubble(preview.text, env, keyBounds.width.toInt(), bubbleAbove)
+            else HoldTray(choices, preview.text, tray, keyBounds.left, env, bubbleAbove, shift)
+        }
+    }
+}
+
+/** An overflow tray drawn in the same pointer session as the held key. */
+@Composable
+private fun HoldTray(
+    choices: List<String>,
+    selected: String,
+    placement: HoldTrayPlacement,
+    keyLeft: Float,
+    env: KeyEnv,
+    above: Boolean,
+    shift: ShiftState,
+) {
+    val style = env.style
+    val density = LocalDensity.current
+    val fill = if (style.input.luminance() < 0.5f) Color(0xFFF4F7FB) else Color(0xFF111827)
+    val shape = RoundedCornerShape(10.dp)
+    val trayWidth = with(density) { placement.width.toDp() }
+    Row(
+        Modifier
+            .layout { measurable, constraints ->
+                val p = measurable.measure(Constraints())
+                layout(constraints.maxWidth, 0) {
+                    p.place((placement.left - keyLeft).toInt(), if (above) -p.height - 2.dp.roundToPx() else -4.dp.roundToPx())
+                }
+            }
+            .width(trayWidth)
+            .height(style.rowHeight)
+            .shadow(6.dp, shape)
+            .background(fill, shape)
+            .testTag("preview-bubble"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        placement.order.forEach { index ->
+            val text = choices[index]
+            Box(
+                Modifier.weight(1f).fillMaxHeight()
+                    .background(if (text == selected) style.input.copy(alpha = 0.22f) else Color.Transparent, RoundedCornerShape(6.dp))
+                    .testTag("hold-choice-$index"),
+                contentAlignment = Alignment.Center,
+            ) {
+                androidx.compose.material3.Text(
+                    if (index > 0 && shift != ShiftState.Off && text.any(Char::isLetter)) text.uppercase(Locale.ROOT) else text,
+                    style = androidx.compose.ui.text.TextStyle(
+                        fontFamily = style.fontFamily, fontSize = style.primarySize, fontWeight = FontWeight.Medium,
+                        color = style.input,
+                    ),
+                )
+            }
         }
     }
 }
