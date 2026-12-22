@@ -1,6 +1,7 @@
 package com.alkeyboard.ime
 
 import java.util.Locale
+import com.alkeyboard.data.LearningEvent
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +27,9 @@ data class TypingPolicy(
     val doubleSpacePeriod: Boolean = false,
     /** A password field has focus: the clipboard list is hidden and nothing from the field is read for translation. */
     val sensitive: Boolean = false,
+    val correctionMode: CorrectionMode = CorrectionMode.Balanced,
+    val learningEpoch: Long? = null,
+    val learnedWords: Map<String, Int> = emptyMap(),
 )
 
 /**
@@ -42,6 +46,7 @@ class KeyboardController(
 
     /** Called after any change to the text, so suggestions can refresh. */
     var onTextChanged: (() -> Unit)? = null
+    var onLearn: ((LearningEvent) -> Unit)? = null
 
     var policy = TypingPolicy()
 
@@ -63,6 +68,8 @@ class KeyboardController(
     private var swipeWord: String? = null
     private var swipeAlternatives: List<String> = emptyList()
 
+    private val activeHolds = LinkedHashMap<String, String>()
+    private var holdGeneration = 0L
     private var autoShifted = false
     private var lastCursorContext: CursorContext? = null
     private var translation: Pair<Long, TranslationInput>? = null
@@ -90,6 +97,8 @@ class KeyboardController(
         editorSession++
         editRevision++
         translation = null
+        holdGeneration++
+        activeHolds.clear()
         _state.value = KeyboardState(layer = layer)
         lastShiftTapAt = NEVER
         lastSpaceAt = NEVER
@@ -104,9 +113,12 @@ class KeyboardController(
     fun typePrimary(text: String) {
         val s = _state.value
         val out = if (s.layer == Layer.Letters && s.shift != ShiftState.Off) text.uppercase(Locale.ROOT) else text
-        if (text.length == 1 && text[0] in WORD_ENDERS && applyCorrection(out)) {
-            edited()
-            return
+        if (text.length == 1 && text[0] in WORD_ENDERS) {
+            if (applyCorrection(out)) {
+                edited()
+                return
+            }
+            learnCompletedWord()
         }
         forgetEdits()
         if (text.any(Char::isLetter)) keepWord = null
@@ -120,9 +132,12 @@ class KeyboardController(
 
     /** Types text exactly as given. Used for hold characters, symbols, emoji and suggestions. */
     fun typeLiteral(text: String) {
-        if (text.length == 1 && text[0] in WORD_ENDERS && applyCorrection(text)) {
-            edited()
-            return
+        if (text.length == 1 && text[0] in WORD_ENDERS) {
+            if (applyCorrection(text)) {
+                edited()
+                return
+            }
+            learnCompletedWord()
         }
         forgetEdits()
         editor.commit(text)
@@ -142,7 +157,10 @@ class KeyboardController(
             }
         }
         lastSpaceAt = now
-        if (applyCorrection(" ")) edited() else typeLiteral(" ")
+        if (applyCorrection(" ")) edited() else {
+            learnCompletedWord()
+            typeLiteral(" ")
+        }
     }
 
     fun editAction(action: EditAction) {
@@ -185,7 +203,7 @@ class KeyboardController(
     }
 
     fun enter() {
-        applyCorrection("", andThen = false)
+        if (!applyCorrection("", andThen = false)) learnCompletedWord()
         forgetEdits()
         editor.enter()
         edited()
@@ -199,6 +217,7 @@ class KeyboardController(
                 editor.replaceBefore(placed.length, fix.original)
                 forgetEdits()
                 keepWord = fix.original
+                learnWord(fix.original, 3)
                 edited()
                 return
             }
@@ -254,6 +273,8 @@ class KeyboardController(
     fun showLayer(layer: Layer) {
         editRevision++
         translation = null
+        holdGeneration++
+        activeHolds.clear()
         _state.update { it.copy(layer = layer, preview = null) }
     }
 
@@ -262,27 +283,38 @@ class KeyboardController(
         showLayer(next)
     }
 
-    /** Waits for the hold delay, then shows the preview bubble. Does nothing for keys without a hold character. */
+    /** A held key owns its own secondary character even when another thumb taps or holds a key. */
     suspend fun beginHold(keyId: String, secondary: String?, delayMs: Long, session: Long = editorSession) {
         if (secondary == null) return
+        val generation = holdGeneration
         delay(delayMs)
-        if (session != editorSession) return
-        _state.update { it.copy(preview = KeyPreview(keyId, secondary)) }
+        if (session != editorSession || generation != holdGeneration) return
+        activeHolds.remove(keyId)
+        activeHolds[keyId] = secondary
+        refreshHoldPreview()
     }
 
-    /** On release: inserts the hold character if the bubble was showing, otherwise the main character. */
     fun endHold(keyId: String, primary: String) {
-        val p = _state.value.preview
-        _state.update { it.copy(preview = null) }
-        if (p != null && p.keyId == keyId) typeLiteral(p.text) else typePrimary(primary)
+        val secondary = activeHolds.remove(keyId)
+        refreshHoldPreview()
+        if (secondary != null) typeLiteral(secondary) else typePrimary(primary)
     }
 
-    fun cancelHold() {
-        if (_state.value.preview != null) _state.update { it.copy(preview = null) }
+    fun cancelHold(keyId: String? = null) {
+        if (keyId == null) {
+            holdGeneration++
+            activeHolds.clear()
+        } else activeHolds.remove(keyId)
+        refreshHoldPreview()
+    }
+
+    private fun refreshHoldPreview() {
+        val visible = activeHolds.entries.lastOrNull()?.let { KeyPreview(it.key, it.value) }
+        if (_state.value.preview != visible) _state.update { it.copy(preview = visible) }
     }
 
     /** The word being typed, for suggestions. Empty when the cursor is not at the end of a word. */
-    fun currentWord(): String = if (editor.selectedText().isNotEmpty() || insideWord()) "" else wordAtEnd(editor.textBeforeCursor(WORD_LOOKBACK))
+    fun currentWord(): String = if (policy.sensitive || editor.selectedText().isNotEmpty() || insideWord()) "" else wordAtEnd(editor.textBeforeCursor(WORD_LOOKBACK))
 
     private fun insideWord(): Boolean = editor.textAfterCursor(1).firstOrNull()?.let { it.isLetter() || it == '\'' } == true
 
@@ -290,11 +322,42 @@ class KeyboardController(
     fun suggestions(): List<String> = suggestionLookup().invoke()
 
     internal fun suggestionLookup(): () -> List<String> {
+        if (policy.sensitive || editor.selectedText().isNotEmpty() || insideWord()) return { emptyList() }
         val alts = swipeAlternatives
         if (swipeWord != null && alts.isNotEmpty()) return { alts }
         val e = engine() ?: return { emptyList() }
-        val word = currentWord()
-        return { e.suggest(word) }
+        val before = editor.textBeforeCursor(WORD_LOOKBACK)
+        val word = wordAtEnd(before)
+        val context = typingContext(before, word)
+        return { e.suggest(word, context = context) }
+    }
+
+    internal fun swipeContext(): TypingContext {
+        if (policy.sensitive) return TypingContext()
+        val before = editor.textBeforeCursor(WORD_LOOKBACK)
+        return typingContext("$before ", "")
+    }
+
+    private fun typingContext(before: String, word: String): TypingContext {
+        val prefix = before.dropLast(word.length)
+        val tail = prefix.trimEnd(' ', '\t')
+        val previous = if (prefix.length > tail.length) wordAtEnd(tail).lowercase(Locale.ROOT).ifEmpty { null } else null
+        return TypingContext(previous, policy.correctionMode, if (policy.learningEpoch != null) policy.learnedWords else emptyMap())
+    }
+
+    private fun learnWord(word: String, weight: Int) {
+        val epoch = policy.learningEpoch ?: return
+        if (policy.sensitive || word.isBlank()) return
+        onLearn?.invoke(LearningEvent(epoch, word, weight))
+    }
+
+    private fun learnCompletedWord() {
+        if (policy.learningEpoch == null || policy.sensitive || editor.selectedText().isNotEmpty() || insideWord()) return
+        val before = editor.textBeforeCursor(WORD_LOOKBACK)
+        val word = wordAtEnd(before)
+        val delimiter = before.getOrNull(before.length - word.length - 1)
+        if (delimiter != null && delimiter in NOT_PROSE) return
+        if (word.length in 2..30) learnWord(word, 1)
     }
 
     /** Puts [suggestion] in place of the word being typed, or in place of the last swiped word. */
@@ -305,6 +368,7 @@ class KeyboardController(
             val placed = "$swiped "
             if (editor.textBeforeCursor(placed.length) == placed) {
                 editor.replaceBefore(placed.length, "$suggestion ")
+                learnWord(suggestion, 3)
                 forgetEdits()
                 edited()
                 return
@@ -313,6 +377,7 @@ class KeyboardController(
         val word = currentWord()
         forgetEdits()
         editor.replaceBefore(word.length, "$suggestion ")
+        learnWord(suggestion, 3)
         edited()
     }
 
@@ -321,6 +386,7 @@ class KeyboardController(
      * suggestion strip in case the best guess was wrong.
      */
     fun commitSwipe(words: List<String>) {
+        if (policy.sensitive || _state.value.layer != Layer.Letters) return
         val best = words.firstOrNull() ?: return
         val shift = _state.value.shift
         val cased = when (shift) {
@@ -370,7 +436,7 @@ class KeyboardController(
         if (capitalized && !startsSentence(before.dropLast(word.length)) && word.lowercase(Locale.ROOT) !in WordEngine.CONTRACTIONS) {
             return false
         }
-        val fix = e.correct(word) ?: return false
+        val fix = e.correct(word, typingContext(before, word)) ?: return false
         if (fix == word) return false
         editor.replaceBefore(word.length, fix + trigger)
         forgetEdits()

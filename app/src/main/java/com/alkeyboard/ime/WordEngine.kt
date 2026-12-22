@@ -6,6 +6,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.min
+import kotlin.math.floor
 
 /** An English word list with usage counts, sorted so prefixes can be found by binary search. */
 class WordDictionary private constructor(
@@ -14,7 +15,19 @@ class WordDictionary private constructor(
 ) {
     private val index = HashMap<String, Int>(words.size * 2).also { m -> words.forEachIndexed { i, w -> m[w] = i } }
 
+    private val byLength = words.indices.groupBy { words[it].length }.mapValues { (_, entries) -> entries.toIntArray() }
+    private val masks = IntArray(words.size) { letterMask(words[it]) }
+    private val byEnds = words.indices.filter { words[it].length >= 2 }.groupBy { ends(words[it].first(), words[it].last()) }
+        .mapValues { (_, entries) -> entries.toIntArray() }
+    private val logCounts = DoubleArray(words.size) { ln(counts[it].toDouble()) }
+
     val size: Int get() = words.size
+    internal val highestCount: Long = counts.maxOrNull() ?: 0L
+
+    internal fun indexesOfLength(length: Int): IntArray = byLength[length] ?: EMPTY
+    internal fun indexesWithEnds(first: Char, last: Char): IntArray = byEnds[ends(first, last)] ?: EMPTY
+    internal fun maskAt(i: Int): Int = masks[i]
+    internal fun logCountAt(i: Int): Double = logCounts[i]
 
     fun contains(word: String): Boolean = index.containsKey(word)
 
@@ -39,19 +52,33 @@ class WordDictionary private constructor(
     }
 
     companion object {
-        /** Reads lines of "word count". Lines that do not parse are skipped. */
-        fun parse(input: InputStream): WordDictionary {
-            val pairs = ArrayList<Pair<String, Long>>(60_000)
-            input.bufferedReader().useLines { lines ->
-                for (line in lines) {
-                    val space = line.indexOf(' ')
-                    if (space <= 0) continue
-                    val count = line.substring(space + 1).trim().toLongOrNull() ?: continue
-                    pairs.add(line.substring(0, space) to count)
+        private val EMPTY = IntArray(0)
+        private fun ends(first: Char, last: Char): Int = (first.code shl 16) or last.code
+
+        internal fun letterMask(word: String): Int {
+            var mask = 0
+            for (c in word) if (c in 'a'..'z') mask = mask or (1 shl (c - 'a'))
+            return mask
+        }
+
+        /** Original entries keep their counts; supplemental entries only fill gaps. */
+        fun parse(input: InputStream, extra: InputStream? = null): WordDictionary {
+            val entries = HashMap<String, Long>(100_000)
+            fun read(source: InputStream) {
+                source.bufferedReader().useLines { lines ->
+                    for (line in lines) {
+                        val space = line.indexOf(' ')
+                        if (space <= 0) continue
+                        val word = line.substring(0, space).removePrefix("\uFEFF").lowercase(Locale.ROOT)
+                        val count = line.substring(space + 1).trim().toLongOrNull()?.takeIf { it > 0 } ?: continue
+                        if (word.isNotEmpty()) entries.putIfAbsent(word, count)
+                    }
                 }
             }
-            pairs.sortBy { it.first }
-            return WordDictionary(Array(pairs.size) { pairs[it].first }, LongArray(pairs.size) { pairs[it].second })
+            read(input)
+            extra?.let(::read)
+            val sorted = entries.keys.sorted().toTypedArray()
+            return WordDictionary(sorted, LongArray(sorted.size) { entries.getValue(sorted[it]) })
         }
     }
 }
@@ -82,7 +109,7 @@ data class Candidate(val word: String, val cost: Double, val score: Double)
 /**
  * Suggestions and autocorrect from a bundled word list. It runs on the phone and never sends text anywhere.
  */
-class WordEngine(val dictionary: WordDictionary) {
+class WordEngine(val dictionary: WordDictionary, private val bigrams: BigramModel = BigramModel.Empty) {
 
     /** The user's own words by lowercase form. They are left alone by autocorrect and offered as suggestions. */
     @Volatile
@@ -92,84 +119,142 @@ class WordEngine(val dictionary: WordDictionary) {
         mine = words.associateBy { it.lowercase(Locale.ROOT) }
     }
 
-    /** Words to show above the keys for the word being typed. Empty when nothing has been typed. */
-    fun suggest(typed: String, limit: Int = 3): List<String> {
-        if (typed.isEmpty()) return emptyList()
+    private data class LookupKey(val word: String, val maxCost: Double)
+    private val cache = object : LinkedHashMap<LookupKey, List<Candidate>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<LookupKey, List<Candidate>>) = size > 64
+    }
+
+    private var cacheEpoch = 0L
+
+    internal fun clearLookupCache() {
+        synchronized(cache) {
+            cache.clear()
+            cacheEpoch++
+        }
+    }
+
+    internal fun contextBoost(word: String, context: TypingContext): Double =
+        bigrams.boost(context.previous, word) + ln(1.0 + (context.learned[word] ?: 0)) * 1.2 +
+            if (word in mine) 1.5 else 0.0
+
+    internal fun personalSwipeWords(context: TypingContext): List<String> =
+        (mine.keys.take(512) + context.learned.filterValues { it >= 3 }.keys.take(512)).distinct()
+
+    internal fun personalDisplay(word: String): String = mine[word] ?: word
+
+    /** Words to show above the keys, including a few likely followers after a completed word. */
+    fun suggest(typed: String, limit: Int = 3, context: TypingContext = TypingContext()): List<String> {
+        if (limit <= 0) return emptyList()
+        if (typed.isEmpty()) return bigrams.next(context.previous, limit, context.learned)
         val lower = typed.lowercase(Locale.ROOT)
+        if (lower.length > MAX_LOOKUP_LENGTH || lower.any { !it.isLetter() && it != '\'' }) return emptyList()
         val out = LinkedHashSet<String>()
         val own = mine
-        val isMine = lower in own
-        val known = isMine || dictionary.contains(lower)
-        if (!known && lower.length > 1) out.add(lower)
-        if (known) out.add(lower)
-        val fix = if (isMine) null else correction(lower)
+        val protected = lower in own || (context.learned[lower] ?: 0) >= 3
+        val known = protected || dictionary.contains(lower)
+        if (known || lower.length > 1) out.add(lower)
+        val fix = if (protected) null else CONTRACTIONS[lower] ?: correction(lower, context)
         if (fix != null) out.add(fix)
         own.keys.filter { it.startsWith(lower) && it != lower }.sortedBy { it.length }.take(2).forEach(out::add)
-        for (w in completions(lower, limit + 2)) out.add(w)
+        context.learned.entries.filter { it.key.startsWith(lower) && it.key != lower && it.value >= 2 }
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key.length })
+            .take(2).forEach { out.add(it.key) }
+        for (w in completions(lower, limit + 2, context)) out.add(w)
         if (out.size < limit && lower.length > 2) {
-            for (c in candidates(lower, SUGGEST_MAX_COST).take(limit + 2)) out.add(c.word)
+            for (c in ranked(lower, SUGGEST_MAX_COST, context).take(limit + 2)) out.add(c.word)
         }
         return out.take(limit).map { own[it] ?: matchCase(it, typed) }
     }
 
-    /**
-     * The word autocorrect would put in place of [typed], or null to leave it alone. Only clear typos are
-     * changed: unknown words with a close, common match.
-     */
-    fun correct(typed: String): String? {
+    fun correct(typed: String): String? = correct(typed, TypingContext())
+
+    /** Fixes clear spelling slips without replacing personal vocabulary or valid everyday words. */
+    fun correct(typed: String, context: TypingContext): String? {
         if (typed == "i") return "I"
-        if (typed.length < 2 || typed.any { !it.isLetter() && it != '\'' }) return null
+        if (typed.length !in 2..MAX_LOOKUP_LENGTH || typed.any { !it.isLetter() && it != '\'' }) return null
         val lower = typed.lowercase(Locale.ROOT)
-        if (lower in mine) return null
+        if (lower in mine || (context.learned[lower] ?: 0) >= 3) return null
         if (lower.startsWith("i'")) return if (typed[0] == 'i') "I" + typed.substring(1) else null
         CONTRACTIONS[lower]?.let { return matchCase(it, typed) }
         if (lower.contains('\'')) return null
-        val fix = correction(lower) ?: return null
-        return matchCase(fix, typed)
+        return correction(lower, context)?.let { matchCase(it, typed) }
     }
 
-    private fun correction(lower: String): String? {
-        if (lower.length < 2) return null
+    private fun correction(lower: String, context: TypingContext): String? {
+        if (lower.length !in 2..MAX_LOOKUP_LENGTH) return null
         val typedCount = dictionary.count(lower)
-        val best = candidates(lower, maxCostFor(lower.length)).firstOrNull { it.word != lower } ?: return null
+        val mode = context.mode
+        if (typedCount > 0 && (mode == CorrectionMode.Conservative || typedCount.toDouble() * RARE_RATIO >= dictionary.highestCount)) return null
+        val ceiling = maxCostFor(lower.length) + when (mode) {
+            CorrectionMode.Conservative -> -0.1
+            CorrectionMode.Balanced -> 0.0
+            CorrectionMode.Aggressive -> if (lower.length >= 4) 0.4 else 0.0
+        }
+        val best = ranked(lower, ceiling, context).firstOrNull { it.word != lower } ?: return null
         val bestCount = dictionary.count(best.word)
         if (typedCount > 0) {
-            // A real word is only replaced when it is far rarer than a one-slip neighbor ("adn" for "and").
             val slip = best.cost <= 0.65
-            return if (slip && typedCount * RARE_RATIO < bestCount) best.word else null
+            return if (slip && typedCount.toDouble() * RARE_RATIO < bestCount) best.word else null
         }
-        return if (bestCount >= MIN_CORRECTION_COUNT) best.word else null
+        val minCount = when (mode) {
+            CorrectionMode.Conservative -> 2 * MIN_CORRECTION_COUNT
+            CorrectionMode.Balanced -> MIN_CORRECTION_COUNT
+            CorrectionMode.Aggressive -> MIN_CORRECTION_COUNT / 2
+        }
+        return if (bestCount >= minCount || (context.learned[best.word] ?: 0) >= 3) best.word else null
     }
 
-    /** Dictionary words close to [lower], best first. */
+    private fun ranked(lower: String, maxCost: Double, context: TypingContext): List<Candidate> {
+        val list = candidates(lower, maxCost)
+        if (context.previous == null && context.learned.isEmpty()) return list
+        return list.sortedByDescending { it.score + contextBoost(it.word, context) }
+    }
+
+    /** Length and letter masks are necessary conditions; the weighted distance still decides every match. */
     fun candidates(lower: String, maxCost: Double): List<Candidate> {
+        if (lower.isEmpty() || lower.length > MAX_LOOKUP_LENGTH || !maxCost.isFinite() || maxCost < 0) return emptyList()
+        val key = LookupKey(lower, maxCost)
+        val epoch = synchronized(cache) {
+            cache[key]?.let { return it }
+            cacheEpoch
+        }
         val out = ArrayList<Candidate>()
         val n = lower.length
+        val mask = WordDictionary.letterMask(lower)
+        val maxDifferent = (floor(maxCost / 0.55) * 2).toInt().coerceAtMost(26)
         val buffers = EditBuffers(n + 3)
-        for (i in 0 until dictionary.size) {
-            val w = dictionary.wordAt(i)
-            if (abs(w.length - n) > 2) continue
-            val cost = editCost(lower, w, maxCost, buffers)
-            if (cost > maxCost) continue
-            val count = dictionary.countAt(i)
-            // Same first letter is a strong sign of intent, so a different one costs a little extra.
-            val first = if (w[0] == lower[0]) 0.0 else 0.4
-            out.add(Candidate(w, cost, ln(count.toDouble()) - COST_WEIGHT * (cost + first)))
+        for (length in maxOf(1, n - 2)..n + 2) {
+            for (i in dictionary.indexesOfLength(length)) {
+                if (Integer.bitCount(mask xor dictionary.maskAt(i)) > maxDifferent) continue
+                val w = dictionary.wordAt(i)
+                val cost = editCost(lower, w, maxCost, buffers)
+                if (cost > maxCost) continue
+                val first = if (w[0] == lower[0]) 0.0 else 0.4
+                out.add(Candidate(w, cost, dictionary.logCountAt(i) - COST_WEIGHT * (cost + first)))
+            }
         }
-        out.sortByDescending { it.score }
-        return out
+        val result = out.sortedWith(compareByDescending<Candidate> { it.score }.thenBy { it.word })
+        // Keep only small results; huge candidate lists should never occupy the cache.
+        if (result.size <= 128) synchronized(cache) {
+            if (epoch == cacheEpoch) cache[key] = result
+        }
+        return result
     }
 
-    private fun completions(lower: String, limit: Int): List<String> {
-        if (lower.isEmpty()) return emptyList()
-        val range = dictionary.prefixRange(lower)
-        if (range.isEmpty()) return emptyList()
-        return range.asSequence()
-            .filter { dictionary.wordAt(it) != lower }
-            .sortedByDescending { dictionary.countAt(it) }
-            .take(limit)
-            .map { dictionary.wordAt(it) }
-            .toList()
+    private fun completions(lower: String, limit: Int, context: TypingContext): List<String> {
+        if (lower.isEmpty() || limit <= 0) return emptyList()
+        val top = ArrayList<Pair<String, Double>>(limit)
+        for (i in dictionary.prefixRange(lower)) {
+            val word = dictionary.wordAt(i)
+            if (word == lower) continue
+            val score = dictionary.logCountAt(i) + contextBoost(word, context)
+            val insert = top.indexOfFirst { it.second < score }.let { if (it < 0) top.size else it }
+            if (insert < limit) {
+                top.add(insert, word to score)
+                if (top.size > limit) top.removeAt(top.lastIndex)
+            }
+        }
+        return top.map { it.first }
     }
 
     private fun maxCostFor(length: Int): Double = when {
@@ -180,6 +265,7 @@ class WordEngine(val dictionary: WordDictionary) {
 
     companion object {
         private const val COST_WEIGHT = 6.0
+        private const val MAX_LOOKUP_LENGTH = 40
         private const val SUGGEST_MAX_COST = 1.6
         private const val MIN_CORRECTION_COUNT = 1_000_000L
         private const val RARE_RATIO = 2000

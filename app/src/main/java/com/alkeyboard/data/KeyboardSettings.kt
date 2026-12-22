@@ -1,5 +1,8 @@
 package com.alkeyboard.data
 
+import com.alkeyboard.ime.CorrectionMode
+import java.util.Locale
+
 enum class TextEffect(val label: String) {
     Off("None"), Shadow("Shadow"), Outline("Outline"), Glow("Glow"), Extrude("3D"), Emboss("Emboss"),
 }
@@ -31,6 +34,10 @@ data class KeyboardSettings(
     val haptics: Boolean = true,
     val suggestions: Boolean = true,
     val autocorrect: Boolean = true,
+    val correctionMode: CorrectionMode = CorrectionMode.Balanced,
+    val learningEnabled: Boolean = false,
+    val learningEpoch: Long = 0,
+    val learnedWords: Map<String, Int> = emptyMap(),
     val autoCapitalize: Boolean = true,
     val swipe: Boolean = true,
     val keyMap: KeyMap = KeyMap.Empty,
@@ -109,7 +116,31 @@ data class KeyboardSettings(
     )
 
     /** Every setting back at its default. Pinned clips stay, since they are saved text and not a setting. */
-    fun resetToDefaults() = KeyboardSettings(pinnedClips = pinnedClips, myWords = myWords)
+    fun resetToDefaults() = KeyboardSettings(
+        pinnedClips = pinnedClips,
+        myWords = myWords,
+        learningEpoch = if (learningEnabled) learningEpoch + 1 else learningEpoch,
+    )
+
+    fun setLearning(enabled: Boolean): KeyboardSettings =
+        if (enabled == learningEnabled) this else copy(learningEnabled = enabled, learningEpoch = learningEpoch + 1, learnedWords = emptyMap())
+
+    fun clearLearning(): KeyboardSettings = copy(learningEpoch = learningEpoch + 1, learnedWords = emptyMap())
+
+    /** Store word counts only. The epoch prevents an old queued observation from undoing a reset. */
+    fun learn(event: LearningEvent): KeyboardSettings {
+        if (!learningEnabled || event.epoch != learningEpoch || event.weight !in 1..3) return this
+        val word = cleanWord(event.word)?.takeIf { it.any(Char::isLetter) }?.lowercase(Locale.ROOT) ?: return this
+        val next = LinkedHashMap(learnedWords)
+        val old = next.remove(word) ?: 0
+        if (old == MAX_LEARNED_WEIGHT) return this
+        if (next.size >= MAX_LEARNED_WORDS) {
+            val leastUsed = next.minByOrNull { it.value }?.key
+            if (leastUsed != null) next.remove(leastUsed)
+        }
+        next[word] = (old + event.weight).coerceAtMost(MAX_LEARNED_WEIGHT)
+        return copy(learnedWords = next)
+    }
 
     /** Adds [input] to My words, newest first. Text that is not a usable word, or a list that is full, changes nothing. */
     fun withWord(input: String): KeyboardSettings {
@@ -157,6 +188,11 @@ data class KeyboardSettings(
         const val MAX_BOTTOM_PADDING_DP = 48
     }
 }
+
+const val MAX_LEARNED_WORDS = 512
+const val MAX_LEARNED_WEIGHT = 32
+
+data class LearningEvent(val epoch: Long, val word: String, val weight: Int)
 
 /** A word that can go in My words: letters and apostrophes, 2 to 30 characters. Returns null for anything else. */
 fun cleanWord(input: String): String? = input.trim().takeIf { w ->

@@ -1,6 +1,7 @@
 package com.alkeyboard.ime
 
 import android.content.Context
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -27,7 +28,19 @@ object WordEngines {
         if (loading != null) return
         val app = context.applicationContext
         loading = CoroutineScope(Dispatchers.Default).async {
-            WordEngine(app.assets.open("words_en.txt").use(WordDictionary::parse))
+            val dictionary = try {
+                app.assets.open("words_en.txt").use { original ->
+                    app.assets.open("words_en_extra.txt").use { extra -> WordDictionary.parse(original, extra) }
+                }
+            } catch (_: IOException) {
+                app.assets.open("words_en.txt").use { WordDictionary.parse(it) }
+            }
+            val phrases = try {
+                app.assets.open("bigrams_en.txt").use { BigramModel.parse(it, dictionary) }
+            } catch (_: IOException) {
+                BigramModel.Empty
+            }
+            WordEngine(dictionary, phrases)
         }
     }
 
@@ -108,9 +121,14 @@ class SwipeTyper(
         }
         val d = decoder ?: return
         val revision = controller.editRevision
+        val context = controller.swipeContext()
         cancel()
         job = scope.launch {
-            val words = withContext(Dispatchers.Default) { d.decode(path, keys, keyWidth, limit = 4) }
+            val words = withContext(Dispatchers.Default) {
+                d.decode(path, keys, keyWidth, limit = 4, extraWords = e.personalSwipeWords(context)) {
+                    e.contextBoost(it, context)
+                }.map(e::personalDisplay)
+            }
             if (revision == controller.editRevision && words.isNotEmpty()) controller.commitSwipe(words)
         }
     }

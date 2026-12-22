@@ -44,6 +44,8 @@ class ClipCipher(private val key: () -> SecretKey) {
             null
         } catch (_: IllegalArgumentException) {
             null
+        } catch (_: java.io.IOException) {
+            null
         }
     }
 
